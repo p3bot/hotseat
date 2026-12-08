@@ -8,7 +8,11 @@ The loopback page served by `hotseat bus start` and `hotseat web`. See the [READ
 
 ## Views
 
-The top bar searches every chat by name, task, and ticket, in the list order. Messages, at `/`, shows the newest 50 messages across every chat, newest first. A chat can appear more than once. Reaching the bottom of that group loads the next older 50. Chats, at `/chats`, shows an Open section and then a Closed section. Each keeps that order and shows the task, ticket, and seat. An empty section stays on the page. A chat named `.` or `..` is shown without a link. Opening `/chats/{name}` shows its name, status, task, ticket, seat, and directory, then the newest 50 messages, latest first. Reaching the bottom of that group loads the next older 50. Loaded groups stay on the page. The page does not ask for a cursor or a limit.
+The top bar searches every chat by name, task, and ticket, in the list order. Messages, at `/`, shows the newest 50 messages across every chat, newest first. A chat can appear more than once. Reaching the bottom of that group loads the next older 50. Chats, at `/chats`, shows an Open section and then a Closed section. Each keeps that order and shows the task, ticket, and seat. An empty section stays on the page. A chat named `.` or `..` is shown without a link. Opening `/chats/{name}` shows its name, status, task, ticket, seat, and directory, then the newest 50 messages, latest first. Reaching the bottom of that group loads the next older 50. Loaded groups stay on the page. The page does not ask for a cursor or a limit. Every view has the same three columns: the nav, the main column, and a side panel. The side panel is empty, and hidden from assistive technology, except on a transcript, so the main column keeps its place between views. On a narrow screen the columns stack, and an empty side panel is hidden.
+
+## Icon
+
+`GET /favicon.svg` serves the hotseat icon, and every page links it as the tab icon. It calls no bus. The icon has a transparent background and switches between light and dark colours with the system colour scheme.
 
 ## Send
 

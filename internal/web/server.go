@@ -25,6 +25,7 @@ import (
 const (
 	routeMessages = "/"
 	routeChats    = "/chats"
+	routeIcon     = "/favicon.svg"
 
 	// DefaultListen is the loopback address of the page when the operator does not set one.
 	DefaultListen = "127.0.0.1:4728"
@@ -54,7 +55,7 @@ type Server struct {
 }
 
 // Handler serves the messages page, the chat list, a transcript,
-// send, and the GET /events stream.
+// send, the GET /events stream, and the icon at GET /favicon.svg.
 // It calls only list, messages, read, send, and watch.
 // A request whose host is not ListenHost is refused before any of those calls.
 // A stream ends when its request ends. Serve also ends every stream on shutdown.
@@ -69,6 +70,7 @@ func (s Server) handler(stop context.Context) http.Handler {
 	mux.HandleFunc("GET "+routeChats, s.handleList)
 	mux.HandleFunc("GET "+routeChats+"/{name}", s.handleChat)
 	mux.HandleFunc("POST "+routeChats+"/{name}/messages", s.handleSend)
+	mux.HandleFunc("GET "+routeIcon, s.handleIcon)
 	mux.HandleFunc("GET "+routeEvents, func(w http.ResponseWriter, r *http.Request) {
 		s.handleEvents(stop, w, r)
 	})

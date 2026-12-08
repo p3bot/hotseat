@@ -41,6 +41,7 @@ Module `github.com/p3bot/hotseat`.
 | `internal/run` | `hotseat run`. Shells out to `start` and `tk` |
 | `internal/run/fake` | Fake agent binary for the run tests |
 | `internal/web` | Loopback page |
+| `assets` | Project icon `hotseat.svg`, embedded for the page |
 
 Only `internal/bus` holds a store. `client`, `run`, `attend`, and `web` call a bus that is already up. The bus launches no agents. The store directory holds `hotseat.db`, `hotseat.db.lock`, `hotseat.pid` (pid and listen address), and `hotseat.log`. Hidden `bus serve` runs only as a session leader with the readiness pipe on fd 3, and otherwise returns `bus serve is internal`.
 

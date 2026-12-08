@@ -181,6 +181,32 @@ func TestTabTitleNamesTheProduct(t *testing.T) {
 	}
 }
 
+func TestEveryViewHasTheSidePaneAndFullWidthMain(t *testing.T) {
+	cases := []struct {
+		name string
+		page page
+		id   string
+	}{
+		{name: "messages", page: messagesFixture("", 1), id: `<aside id="side" aria-hidden="true"></aside>`},
+		{name: "chats", page: page{Kind: kindList}, id: `<aside id="side" aria-hidden="true"></aside>`},
+		{name: "chat", page: transcriptFixture("job", "", 1), id: `<aside id="chat-meta">`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			html := renderPage(t, c.page)
+			if n := strings.Count(html, "<aside"); n != 1 {
+				t.Fatalf("%d asides", n)
+			}
+			if !strings.Contains(html, c.id) {
+				t.Fatalf("no %s", c.id)
+			}
+			if strings.Contains(html, "max-width: 46rem") {
+				t.Fatal("main is narrowed")
+			}
+		})
+	}
+}
+
 func TestSendScriptMintsOnlyOnEmptySend(t *testing.T) {
 	d := loadPage(t, renderPage(t, chatPage("job")), "/chats/job", "")
 	d.run(`function __submit(id, value) {

@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/p3bot/hotseat/assets"
 	"github.com/p3bot/hotseat/internal/bus"
 	"github.com/p3bot/hotseat/internal/client"
 	"github.com/p3bot/hotseat/internal/store"
@@ -1097,6 +1098,35 @@ func TestBusDownIsAnOutcome(t *testing.T) {
 	status, body, _ = getPage(t, page.URL+"/chats")
 	if status != http.StatusOK || !strings.Contains(body, client.OutcomeConnectionFailure) || strings.Contains(body, `id="open-section"`) || strings.Contains(body, `id="closed-section"`) {
 		t.Fatalf("list %d %s", status, body)
+	}
+}
+
+func TestIconIsServedWithoutABus(t *testing.T) {
+	page := startPage(t, Server{BusAddress: "127.0.0.1:1", Log: slog.New(slog.DiscardHandler)})
+	code, body, hdr := getPage(t, page.URL+routeIcon)
+	if code != http.StatusOK || body != assets.Icon() {
+		t.Fatalf("%d\n%s", code, body)
+	}
+	if hdr.Get("Content-Type") != "image/svg+xml" || hdr.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("headers %v", hdr)
+	}
+	if !strings.Contains(hdr.Get("Content-Security-Policy"), "default-src 'none'") {
+		t.Fatalf("policy %q", hdr.Get("Content-Security-Policy"))
+	}
+}
+
+func TestEveryPageLinksTheIconAndPolicyAllowsIt(t *testing.T) {
+	addr := newBus(t, "", false)
+	page, _ := newPage(t, addr, "")
+	createChat(t, addr, "", "job")
+	for _, path := range []string{"/", routeChats, chatPath("job")} {
+		_, body, hdr := getPage(t, page.URL+path)
+		if !strings.Contains(body, `<link rel="icon" type="image/svg+xml" href="/favicon.svg">`) {
+			t.Fatalf("%s: no icon link", path)
+		}
+		if !strings.Contains(hdr.Get("Content-Security-Policy"), "img-src 'self'") {
+			t.Fatalf("%s: policy %q", path, hdr.Get("Content-Security-Policy"))
+		}
 	}
 }
 

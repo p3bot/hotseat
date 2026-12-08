@@ -8,10 +8,12 @@ package web
 
 import (
 	"html/template"
+	"io"
 	"net/http"
 	"strconv"
 	"time"
 
+	"github.com/p3bot/hotseat/assets"
 	"github.com/p3bot/hotseat/internal/client"
 )
 
@@ -137,12 +139,24 @@ func setPageHeaders(w http.ResponseWriter) {
 	// The body holds the transcript and, after a failed send, the posted id.
 	w.Header().Set("Cache-Control", "no-store")
 	// Inline script fills an empty txid on Send. default-src none would block it.
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	// same-origin keeps a cross-site request from carrying the cursor in Referer.
 	// no-referrer would send Origin: null for this page's own POST.
 	w.Header().Set("Referrer-Policy", "same-origin")
 	w.Header().Set("X-Frame-Options", "DENY")
+}
+
+// handleIcon serves the project icon. It calls no bus.
+func (s Server) handleIcon(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "image/svg+xml")
+	w.Header().Set("Cache-Control", "max-age=3600")
+	// The icon opened on its own is a document; its only need is its own style element.
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if _, err := io.WriteString(w, assets.Icon()); err != nil {
+		s.logger().Error("write icon", "err", err)
+	}
 }
 
 var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
@@ -167,6 +181,7 @@ const pageSource = `<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.TabTitle}}</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <style>
 :root {
   color-scheme: light;
@@ -182,10 +197,9 @@ const pageSource = `<!DOCTYPE html>
   --banner: #fff1f2;
   --arrived: color-mix(in srgb, var(--accent) 16%, #fff);
 }
-body { margin: 0; height: 100vh; overflow: hidden; font-family: ui-sans-serif, system-ui, sans-serif; line-height: 1.5; background: var(--bg); color: var(--fg); display: grid; grid-template-columns: 13rem minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "bar bar" "nav main"; }
+body { margin: 0; height: 100vh; overflow: hidden; font-family: ui-sans-serif, system-ui, sans-serif; line-height: 1.5; background: var(--bg); color: var(--fg); display: grid; grid-template-columns: 13rem minmax(0, 1fr) 20rem; grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "bar bar bar" "nav main side"; }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
-body.has-meta { grid-template-columns: 13rem minmax(0, 1fr) 20rem; grid-template-areas: "bar bar bar" "nav main meta"; }
 .topbar { grid-area: bar; display: flex; align-items: center; gap: 1rem; padding: 0.55rem 1rem; border-bottom: 1px solid var(--line); background: var(--ticket); }
 .brand { color: var(--fg); text-decoration: none; font-weight: 650; }
 .brand:hover { text-decoration: none; }
@@ -207,12 +221,11 @@ nav a:hover { background: color-mix(in srgb, var(--accent) 16%, #fff); border-co
 nav a[aria-current="page"] { background: var(--accent); border-color: var(--accent); color: #fff; }
 nav a[aria-current="page"]:hover { background: color-mix(in srgb, var(--accent) 88%, #000); border-color: color-mix(in srgb, var(--accent) 88%, #000); }
 main { grid-area: main; min-width: 0; min-height: 0; overflow: auto; padding: 1.25rem 1.5rem 1.5rem; }
-body:not(.has-meta) main { max-width: 46rem; }
-body.has-meta main { display: flex; flex-direction: column; overflow: hidden; }
-body.has-meta #transcript-section { flex: 1 1 auto; min-height: 0; overflow: auto; margin-right: -1.5rem; margin-bottom: -1.5rem; padding: 0 1.25rem 1.5rem 0; }
+body.chat-view main { display: flex; flex-direction: column; overflow: hidden; }
+body.chat-view #transcript-section { flex: 1 1 auto; min-height: 0; overflow: auto; margin-right: -1.5rem; margin-bottom: -1.5rem; padding: 0 1.25rem 1.5rem 0; }
 .chat-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex: none; }
 .chat-head h1 { margin: 0 0 2rem; }
-#chat-meta { grid-area: meta; min-width: 0; min-height: 0; overflow: auto; padding: 1.25rem 1rem 2rem; border-left: 1px solid var(--line); background: var(--ticket); }
+body > aside { grid-area: side; min-width: 0; min-height: 0; overflow: auto; padding: 1.25rem 1rem 2rem; border-left: 1px solid var(--line); background: var(--ticket); }
 .binding { display: grid; gap: 0.9rem; margin: 0; }
 .binding div { display: grid; gap: 0.15rem; min-width: 0; }
 .binding dt { color: var(--fg); font-weight: 650; font-size: 1.05rem; }
@@ -302,16 +315,17 @@ pre.body.source { white-space: pre-wrap; overflow-wrap: anywhere; margin: 1rem 0
   .arrived { animation-name: arrived-still; animation-timing-function: linear; }
 }
 @media (max-width: 960px) {
-  body, body.has-meta { height: auto; min-height: 100vh; overflow: visible; grid-template-columns: 1fr; grid-template-rows: auto; grid-template-areas: "bar" "nav" "meta" "main"; }
-  main, body.has-meta main, body.has-meta #transcript-section { display: block; overflow: visible; }
-  body.has-meta #transcript-section { margin: 0; padding: 0; }
+  body { height: auto; min-height: 100vh; overflow: visible; grid-template-columns: 1fr; grid-template-rows: auto; grid-template-areas: "bar" "nav" "side" "main"; }
+  main, body.chat-view main, body.chat-view #transcript-section { display: block; overflow: visible; }
+  body.chat-view #transcript-section { margin: 0; padding: 0; }
   nav { border-right: 0; border-bottom: 1px solid var(--line); }
-  #chat-meta { border-left: 0; border-bottom: 1px solid var(--line); }
+  body > aside { border-left: 0; border-bottom: 1px solid var(--line); }
+  body > aside:empty { display: none; }
   .search { width: min(16rem, 50vw); }
 }
 </style>
 </head>
-<body{{if eq .Kind "chat"}} class="has-meta"{{end}}>
+<body{{if eq .Kind "chat"}} class="chat-view"{{end}}>
 <header class="topbar">
 <a class="brand" href="/">Hotseat</a>
 <div class="search">
@@ -378,7 +392,7 @@ pre.body.source { white-space: pre-wrap; overflow-wrap: anywhere; margin: 1rem 0
 </form>
 {{end}}
 </main>
-{{if eq .Kind "chat"}}{{template "chatMeta" .}}{{end}}
+{{if eq .Kind "chat"}}{{template "chatMeta" .}}{{else}}<aside id="side" aria-hidden="true"></aside>{{end}}
 {{template "chatIndex" .}}
 <script>
 (function () {

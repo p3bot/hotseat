@@ -61,6 +61,8 @@
 // A failed reload is retried after 2s, doubling to 30s, while the tab is
 // visible. The stream seq lives only in the tab's script and is not shown
 // or stored.
+// GET /favicon.svg serves the project icon, which every page links. It
+// calls no bus.
 // The capability token is sent to the bus and is not written into the page,
 // the stream, or the logs. The page listens on
 // loopback. Any other socket is closed. It answers for the host it listens
