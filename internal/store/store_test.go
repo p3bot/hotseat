@@ -634,8 +634,12 @@ func schemaOf(t *testing.T, dir string) (string, []string, string) {
 func TestOpenRejectsVersion1WithoutKindOrMembers(t *testing.T) {
 	t.Run("no kind column", func(t *testing.T) {
 		dir := writeOldDB(t, false)
-		if _, err := Open(dir); !errors.Is(err, ErrSchema) {
+		_, err := Open(dir)
+		if !errors.Is(err, ErrSchema) {
 			t.Fatalf("open = %v", err)
+		}
+		if !strings.Contains(err.Error(), dir) {
+			t.Fatalf("open error %q lacks the store directory %q", err, dir)
 		}
 		assertOldShapeUntouched(t, dir)
 	})

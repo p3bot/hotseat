@@ -429,7 +429,9 @@ func (s *Store) openFailed(path string, err error) error {
 	rerr := s.Close()
 	if isBusy(err) {
 		err = fmt.Errorf("%w: %s", ErrHeld, path)
-	} else if !errors.Is(err, ErrSchema) {
+	} else if errors.Is(err, ErrSchema) {
+		err = fmt.Errorf("%w: %s", err, path)
+	} else {
 		err = fmt.Errorf("open database: %w", err)
 	}
 	if rerr != nil {
@@ -815,7 +817,7 @@ func (s *Store) ensureSchema(ctx context.Context) error {
 			return err
 		}
 		if hasVersion && version != SchemaVersion {
-			return fmt.Errorf("%w: %s", ErrSchema, version)
+			return fmt.Errorf("%w: version %s", ErrSchema, version)
 		}
 		match, err := shapeMatches(ctx, tx)
 		if err != nil {
