@@ -6,7 +6,9 @@
 
 // Package store is the bus SQLite database.
 // One process holds hotseat.db.lock. Cursors and blocked waits are not stored.
-// A message carries kind and an optional re, the seq of an earlier message of
+// A message is named by its chat and its seq, which counts from 1 within that
+// chat. Its position orders messages across chats and names none.
+// It carries kind and an optional re, the seq of an earlier message of
 // the same chat it responds to. A chat row holds the binding.
 // A member row holds joining, status, pid, and session id for one roster name.
 //
@@ -87,7 +89,8 @@ var schemaStmts = []string{
   permission TEXT NOT NULL
 ) STRICT`,
 	`CREATE TABLE IF NOT EXISTS messages (
-  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  seq INTEGER NOT NULL,
   chat TEXT NOT NULL REFERENCES chats(name),
   time TEXT NOT NULL,
   sender TEXT NOT NULL,
@@ -204,7 +207,7 @@ var (
 	// The recorded version differs, or a version-1 file lacks kind, re, the binding columns, the member table,
 	// any decision record table (sets, set_findings, groupings, drops, settles, fixes, halts, stops),
 	// or the unique keys (chat, seq) and (chat, seq, kind) on messages,
-	// or its messages primary key is not seq alone.
+	// or its messages primary key is not id alone.
 	ErrSchema = errors.New("store schema is not supported by this binary")
 	// ErrNotRoster means the name is not on the chat roster.
 	ErrNotRoster = errors.New("name is not in the roster")
@@ -268,20 +271,22 @@ type Chat struct {
 }
 
 // Message is one accepted send. To keeps the caller's order.
-// Seq is assigned at commit and increases across the whole store. Within one
-// chat it increases with gaps where other chats sent.
-// Chat is set by Newest and After. Other reads leave it empty.
+// Seq is assigned at commit and counts 1, 2, 3 within the chat, in commit order.
+// Chat is set by Newest, After, and AfterPosition. Other reads leave it empty.
+// Position is the message's place in commit order across every chat. Only
+// Newest and AfterPosition set it, and it is zero elsewhere.
 // Re is nil when the message responds to nothing.
 type Message struct {
-	Chat string
-	Seq  int64
-	Time string
-	From string
-	To   []string
-	Body string
-	TxID string
-	Kind string
-	Re   *int64
+	Position int64
+	Chat     string
+	Seq      int64
+	Time     string
+	From     string
+	To       []string
+	Body     string
+	TxID     string
+	Kind     string
+	Re       *int64
 }
 
 // Send is a validated send to commit. A nil Re responds to nothing.
@@ -569,42 +574,66 @@ func (s *Store) Chat(ctx context.Context, name string) (Chat, error) {
 }
 
 // Newest returns at most limit messages across every chat, highest
-// seq first, each with its chat. A before greater than zero keeps
-// only messages whose seq is less than before. A before of zero is no bound.
-func (s *Store) Newest(ctx context.Context, limit int, before int64) ([]Message, error) {
+// position first, each with its chat and position. A beforePosition greater
+// than zero keeps only messages whose position is less than it. Zero is no bound.
+func (s *Store) Newest(ctx context.Context, limit int, beforePosition int64) ([]Message, error) {
 	if limit < 1 {
 		return nil, errors.New("newest limit must be positive")
 	}
-	if before < 0 {
-		return nil, errors.New("newest before must not be negative")
+	if beforePosition < 0 {
+		return nil, errors.New("newest before position must not be negative")
 	}
 	var out []Message
 	err := s.withTx(ctx, false, func(tx *sql.Tx) error {
 		var err error
-		if before == 0 {
-			out, err = queryRows(ctx, tx, scanPlaced, `
-				SELECT chat, `+messageColumns+`
+		if beforePosition == 0 {
+			out, err = queryRows(ctx, tx, scanPositioned, `
+				SELECT id, chat, `+messageColumns+`
 				FROM messages
-				ORDER BY seq DESC
+				ORDER BY id DESC
 				LIMIT ?`, limit)
 		} else {
-			out, err = queryRows(ctx, tx, scanPlaced, `
-				SELECT chat, `+messageColumns+`
+			out, err = queryRows(ctx, tx, scanPositioned, `
+				SELECT id, chat, `+messageColumns+`
 				FROM messages
-				WHERE seq < ?
-				ORDER BY seq DESC
-				LIMIT ?`, before, limit)
+				WHERE id < ?
+				ORDER BY id DESC
+				LIMIT ?`, beforePosition, limit)
 		}
 		return err
 	})
 	return out, err
 }
 
-// After returns at most limit messages with seq greater than after, oldest
-// first, each with its chat. An empty chat reads every
-// chat. A chat that does not exist yields no messages and
-// no error. more reports a further message after the last one returned.
-func (s *Store) After(ctx context.Context, chat string, after int64, limit int) (msgs []Message, more bool, err error) {
+// After returns at most limit messages of chat with seq greater than afterSeq,
+// oldest first, each with its chat. A chat that does not exist yields no
+// messages and no error. more reports a further message after the last one returned.
+func (s *Store) After(ctx context.Context, chat string, afterSeq int64, limit int) (msgs []Message, more bool, err error) {
+	if chat == "" {
+		return nil, false, errors.New("after requires a chat")
+	}
+	return s.page(ctx, limit, scanPlaced, `
+		SELECT chat, `+messageColumns+`
+		FROM messages
+		WHERE chat = ? AND seq > ?
+		ORDER BY seq
+		LIMIT ?`, chat, afterSeq)
+}
+
+// AfterPosition returns at most limit messages of every chat with position
+// greater than position, oldest first, each with its chat and position.
+// more reports a further message after the last one returned.
+func (s *Store) AfterPosition(ctx context.Context, position int64, limit int) (msgs []Message, more bool, err error) {
+	return s.page(ctx, limit, scanPositioned, `
+		SELECT id, chat, `+messageColumns+`
+		FROM messages
+		WHERE id > ?
+		ORDER BY id
+		LIMIT ?`, position)
+}
+
+// page runs query, whose last placeholder is its LIMIT, and reports whether a row follows the limit.
+func (s *Store) page(ctx context.Context, limit int, scan func(rowScanner) (Message, error), query string, args ...any) ([]Message, bool, error) {
 	if limit < 1 {
 		return nil, false, errors.New("after limit must be positive")
 	}
@@ -613,23 +642,10 @@ func (s *Store) After(ctx context.Context, chat string, after int64, limit int) 
 	if probe < 1 {
 		probe = -1
 	}
-	err = s.withTx(ctx, false, func(tx *sql.Tx) error {
+	var msgs []Message
+	err := s.withTx(ctx, false, func(tx *sql.Tx) error {
 		var err error
-		if chat == "" {
-			msgs, err = queryRows(ctx, tx, scanPlaced, `
-				SELECT chat, `+messageColumns+`
-				FROM messages
-				WHERE seq > ?
-				ORDER BY seq
-				LIMIT ?`, after, probe)
-		} else {
-			msgs, err = queryRows(ctx, tx, scanPlaced, `
-				SELECT chat, `+messageColumns+`
-				FROM messages
-				WHERE chat = ? AND seq > ?
-				ORDER BY seq
-				LIMIT ?`, chat, after, probe)
-		}
+		msgs, err = queryRows(ctx, tx, scan, query, append(args, probe)...)
 		return err
 	})
 	if err != nil {
@@ -642,18 +658,21 @@ func (s *Store) After(ctx context.Context, chat string, after int64, limit int) 
 }
 
 // List returns every chat, open and closed.
-// The chat whose newest message has the highest seq is first.
+// The chat whose newest message has the highest position is first.
 // Chats with no message follow, ordered by name.
 func (s *Store) List(ctx context.Context) ([]Chat, error) {
 	var out []Chat
 	err := s.withTx(ctx, false, func(tx *sql.Tx) error {
 		var err error
+		// A chat's highest seq is its newest commit, so one index step finds its position.
 		out, err = queryRows(ctx, tx, scanChat, `
 			SELECT `+chatColumns+`
 			FROM chats
 			ORDER BY (
-				SELECT MAX(seq) FROM messages
+				SELECT id FROM messages
 				WHERE chat = chats.name
+				ORDER BY seq DESC
+				LIMIT 1
 			) DESC NULLS LAST, name`)
 		return err
 	})
@@ -698,14 +717,17 @@ func (s *Store) Send(ctx context.Context, in Send) (Message, Chat, bool, error) 
 		if err != nil {
 			return err
 		}
-		// Seq order is commit order only because the store has one writer.
+		// The next seq and the position follow commit order only because the store has one writer.
 		var seq int64
 		err = tx.QueryRowContext(ctx, `
 			INSERT INTO messages (
-				chat, time, sender, recipients, body, txid, kind, re
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+				seq, chat, time, sender, recipients, body, txid, kind, re
+			) VALUES (
+				(SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE chat = ?),
+				?, ?, ?, ?, ?, ?, ?, ?
+			)
 			RETURNING seq`,
-			in.Chat, in.Time, in.From, rec, in.Body, in.TxID, in.Kind, nullSeq(in.Re)).Scan(&seq)
+			in.Chat, in.Chat, in.Time, in.From, rec, in.Body, in.TxID, in.Kind, nullSeq(in.Re)).Scan(&seq)
 		if isBadReply(err) {
 			return ErrReplyTarget
 		}
@@ -767,8 +789,8 @@ func (s *Store) Scan(ctx context.Context, name string, after int64, fn func(Mess
 			return err
 		}
 		for rows.Next() {
-			m, err := scanMessage(rows, false)
-			if err != nil {
+			var m Message
+			if err := scanMessage(rows, &m); err != nil {
 				return joinClose(err, rows.Close())
 			}
 			if !fn(m) {
@@ -949,8 +971,8 @@ func shapeMatches(ctx context.Context, tx *sql.Tx) (bool, error) {
 			return false, err
 		}
 	}
-	seqKey, err := seqIsPrimaryKey(ctx, tx)
-	if err != nil || !seqKey {
+	idKey, err := idIsPrimaryKey(ctx, tx)
+	if err != nil || !idKey {
 		return false, err
 	}
 	keys, err := uniqueKeys(ctx, tx)
@@ -1012,14 +1034,14 @@ func hasKey(keys [][]string, want []string) bool {
 	return false
 }
 
-// seqIsPrimaryKey reports whether seq alone is the messages primary key.
-// The per-chat shape also has a seq column, so presence cannot tell them apart.
-func seqIsPrimaryKey(ctx context.Context, tx *sql.Tx) (bool, error) {
+// idIsPrimaryKey reports whether id alone is the messages primary key.
+// Earlier shapes have a seq column too, so only the key tells them apart.
+func idIsPrimaryKey(ctx context.Context, tx *sql.Tx) (bool, error) {
 	var n int
 	var name string
 	err := tx.QueryRowContext(ctx,
 		`SELECT COUNT(*), COALESCE(MAX(name), '') FROM pragma_table_info('messages') WHERE pk > 0`).Scan(&n, &name)
-	return n == 1 && name == "seq", err
+	return n == 1 && name == "id", err
 }
 
 func tableExists(ctx context.Context, tx *sql.Tx, name string) (bool, error) {
@@ -1048,33 +1070,37 @@ func columnExists(ctx context.Context, tx *sql.Tx, table, col string) (bool, err
 
 // scanPlaced reads one message row that leads with the chat column.
 func scanPlaced(row rowScanner) (Message, error) {
-	return scanMessage(row, true)
+	var m Message
+	err := scanMessage(row, &m, &m.Chat)
+	return m, err
 }
 
-// scanMessage reads messageColumns, led by chat when placed is true.
-func scanMessage(row rowScanner, placed bool) (Message, error) {
+// scanPositioned reads one message row that leads with the id and chat columns.
+func scanPositioned(row rowScanner) (Message, error) {
 	var m Message
+	err := scanMessage(row, &m, &m.Position, &m.Chat)
+	return m, err
+}
+
+// scanMessage reads into m a row of messageColumns, led by the columns for lead.
+func scanMessage(row rowScanner, m *Message, lead ...any) error {
 	var rec string
 	var re sql.NullInt64
-	dest := []any{&m.Seq, &m.Time, &m.From, &rec, &m.Body, &m.TxID, &m.Kind, &re}
-	if placed {
-		dest = append([]any{&m.Chat}, dest...)
-	}
-	if err := row.Scan(dest...); err != nil {
-		return Message{}, err
+	if err := row.Scan(append(lead, &m.Seq, &m.Time, &m.From, &rec, &m.Body, &m.TxID, &m.Kind, &re)...); err != nil {
+		return err
 	}
 	to, err := unmarshalTo(rec)
 	if err != nil {
-		if placed {
-			return Message{}, fmt.Errorf("message %s/%d recipients: %w", m.Chat, m.Seq, err)
+		if m.Chat != "" {
+			return fmt.Errorf("message %s/%d recipients: %w", m.Chat, m.Seq, err)
 		}
-		return Message{}, fmt.Errorf("message %d recipients: %w", m.Seq, err)
+		return fmt.Errorf("message %d recipients: %w", m.Seq, err)
 	}
 	m.To = to
 	if re.Valid {
 		m.Re = &re.Int64
 	}
-	return m, nil
+	return nil
 }
 
 // queryRows scans every row of query with scan, then closes the rows. The result is empty rather than nil.
@@ -1111,11 +1137,12 @@ func joinClose(err, cerr error) error {
 }
 
 func messageByAttempt(ctx context.Context, tx *sql.Tx, chat, sender, txid string) (Message, bool, error) {
-	m, err := scanMessage(tx.QueryRowContext(ctx, `
+	var m Message
+	err := scanMessage(tx.QueryRowContext(ctx, `
 		SELECT `+messageColumns+`
 		FROM messages
 		WHERE chat = ? AND sender = ? AND txid = ?`,
-		chat, sender, txid), false)
+		chat, sender, txid), &m)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Message{}, false, nil
 	}

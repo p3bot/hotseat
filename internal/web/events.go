@@ -76,28 +76,47 @@ func (v streamView) follows() bool {
 }
 
 // stream is the state of one /events response.
-// cursor is the highest seq of the view sent. rev, chats, and meta are
+// after is the mark of the last message sent: a position on the Messages view
+// and a seq on a transcript. rev, chats, and meta are
 // what was last sent. hasRev is false until a list after a watch has been sent.
 type stream struct {
 	view   streamView
 	name   string
-	cursor int64
+	after  int64
 	rev    uint64
 	hasRev bool
 	chats  string
 	meta   string
 }
 
-// parseStream reads the view and the start position. A false result carries
-// the reason the request can never succeed.
+// mark is the number the stream resumes after once m has been sent.
+func (st *stream) mark(m client.Message) int64 {
+	if st.view == viewMessages {
+		return m.Position
+	}
+	return m.Seq
+}
+
+// parseStream reads the view and where the stream resumes. A false result
+// carries the reason the request can never succeed.
 func parseStream(r *http.Request) (stream, string, bool) {
 	q := r.URL.Query()
 	st := stream{view: viewMessages}
+	// A seq belongs to one chat and a position to none, so each has its own parameter.
+	if q.Has("chat") && q.Has("position") {
+		return stream{}, "position is not taken with a chat", false
+	}
+	if !q.Has("chat") && q.Has("after") {
+		return stream{}, "after requires a chat", false
+	}
 	switch {
 	case !q.Has("view"):
 	case q.Get("view") == viewParamList:
 		if q.Has("chat") {
 			return stream{}, "view list does not take a chat", false
+		}
+		if q.Has("position") {
+			return stream{}, "view list does not take position", false
 		}
 		return stream{view: viewList}, "", true
 	case q.Get("view") == viewParamHistory:
@@ -107,7 +126,7 @@ func parseStream(r *http.Request) (stream, string, bool) {
 		if q.Has("after") {
 			return stream{}, "view history does not take after", false
 		}
-		// Last-Event-ID is ignored: a history stream sends no message, so it has no position.
+		// Last-Event-ID is ignored: a history stream sends no message, so it has nothing to resume after.
 		return stream{view: viewHistory, name: q.Get("chat")}, "", true
 	default:
 		return stream{}, "view must be list, history, or omitted", false
@@ -120,25 +139,29 @@ func parseStream(r *http.Request) (stream, string, bool) {
 			return stream{}, bus.ReasonChatRequired, false
 		}
 	}
-	if q.Has("after") {
-		n, ok := position(q.Get("after"))
-		if !ok {
-			return stream{}, "after must be an integer of at least 0", false
-		}
-		st.cursor = n
+	param := "after"
+	if st.view == viewMessages {
+		param = "position"
 	}
-	// The browser's reconnect reuses the original URL, so its after is stale.
+	if q.Has(param) {
+		n, ok := nonNegative(q.Get(param))
+		if !ok {
+			return stream{}, param + " must be an integer of at least 0", false
+		}
+		st.after = n
+	}
+	// The browser's reconnect reuses the original URL, so its parameter is stale.
 	if ids := r.Header.Values("Last-Event-ID"); len(ids) > 0 {
-		n, ok := position(ids[0])
+		n, ok := nonNegative(ids[0])
 		if !ok {
 			return stream{}, "Last-Event-ID must be an integer of at least 0", false
 		}
-		st.cursor = n
+		st.after = n
 	}
 	return st, "", true
 }
 
-func position(raw string) (int64, bool) {
+func nonNegative(raw string) (int64, bool) {
 	n, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || n < 0 {
 		return 0, false
@@ -155,12 +178,17 @@ func (st *stream) watchRequest() client.WatchRequest {
 		req.Chat = st.name
 	}
 	if st.view.follows() {
-		cursor := st.cursor
+		after := st.after
 		limit := groupLimit
 		if !st.hasRev {
 			limit++
 		}
-		req.Cursor, req.Limit = &cursor, &limit
+		if st.view == viewMessages {
+			req.Position = &after
+		} else {
+			req.Cursor = &after
+		}
+		req.Limit = &limit
 	}
 	if st.hasRev {
 		rev := st.rev
@@ -207,7 +235,12 @@ func (s Server) handleEvents(stop context.Context, w http.ResponseWriter, r *htt
 	if err := out.retry(); err != nil {
 		return
 	}
-	log.Debug("stream open", "after", st.cursor)
+	// A position stays out of the log, as it names no message.
+	if st.view == viewTranscript {
+		log.Debug("stream open", "after", st.after)
+	} else {
+		log.Debug("stream open")
+	}
 	err = s.run(ctx, &st, res, out)
 	var failure *streamFailure
 	switch {
@@ -241,7 +274,7 @@ func (f *streamFailure) Error() string {
 }
 
 // run applies res, then watches again until the stream ends, and returns why.
-// Every message passes through the one cursor, so none is skipped or sent twice.
+// Every message advances the one resume mark, so none is skipped or sent twice.
 func (s Server) run(ctx context.Context, st *stream, res client.Result, out eventWriter) error {
 	for {
 		switch res.Outcome {
@@ -283,10 +316,11 @@ func (s Server) apply(ctx context.Context, st *stream, res client.Result, out ev
 		if err != nil {
 			return err
 		}
-		if err := out.event(eventMessage, strconv.FormatInt(m.Seq, 10), frag); err != nil {
+		mark := st.mark(m)
+		if err := out.event(eventMessage, strconv.FormatInt(mark, 10), frag); err != nil {
 			return err
 		}
-		st.cursor = m.Seq
+		st.after = mark
 	}
 	if st.hasRev && *res.Rev == st.rev {
 		return nil

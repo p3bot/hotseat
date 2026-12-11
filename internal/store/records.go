@@ -89,7 +89,7 @@ func (s *Store) WriteSet(ctx context.Context, chat string, turn int64, findings 
 		already  bool
 	)
 	err := s.withTx(ctx, true, func(tx *sql.Tx) error {
-		after, err := recordPosition(ctx, tx, chat)
+		after, err := chatHead(ctx, tx, chat)
 		if err != nil {
 			return err
 		}
@@ -159,7 +159,7 @@ func (s *Store) WriteGrouping(ctx context.Context, chat string, turn int64, drop
 		already  bool
 	)
 	err := s.withTx(ctx, true, func(tx *sql.Tx) error {
-		after, err := recordPosition(ctx, tx, chat)
+		after, err := chatHead(ctx, tx, chat)
 		if err != nil {
 			return err
 		}
@@ -218,7 +218,7 @@ func (s *Store) WriteSettle(ctx context.Context, chat string, finding, proposal 
 		already bool
 	)
 	err := s.withTx(ctx, true, func(tx *sql.Tx) error {
-		after, err := recordPosition(ctx, tx, chat)
+		after, err := chatHead(ctx, tx, chat)
 		if err != nil {
 			return err
 		}
@@ -313,7 +313,7 @@ func (s *Store) WriteHalt(ctx context.Context, chat string, finding int64) (Halt
 		already bool
 	)
 	err := s.withTx(ctx, true, func(tx *sql.Tx) error {
-		after, err := recordPosition(ctx, tx, chat)
+		after, err := chatHead(ctx, tx, chat)
 		if err != nil {
 			return err
 		}
@@ -430,11 +430,11 @@ func (s *Store) Records(ctx context.Context, chat string) (Records, error) {
 	return out, nil
 }
 
-// recordPosition reads the chat and its highest seq, which is after
+// chatHead reads the chat and its highest seq, which is after
 // for a record committed in this transaction. Seq order is commit order only
 // because the store has one writer. A chat with no message has
 // nothing a record can reference.
-func recordPosition(ctx context.Context, tx *sql.Tx, chat string) (int64, error) {
+func chatHead(ctx context.Context, tx *sql.Tx, chat string) (int64, error) {
 	if _, err := chatByName(ctx, tx, chat); err != nil {
 		return 0, err
 	}

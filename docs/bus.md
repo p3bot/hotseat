@@ -41,8 +41,8 @@ A loopback listener ignores credentials. Any other listener requires the token o
 | `/wait` | `{"chat","cursor","name"?,"deadline"?,"kinds"?}` |
 | `/close` | `{"chat"}` |
 | `/list` | `{}` |
-| `/messages` | `{"limit","before"?}` |
-| `/watch` | `{"cursor"?,"chat"?,"rev"?,"limit"?,"deadline"?}` |
+| `/messages` | `{"limit","before_position"?}` |
+| `/watch` | `{"cursor"?,"position"?,"chat"?,"rev"?,"limit"?,"deadline"?}` |
 | `/join` | `{"chat","name"}` |
 | `/member` | `{"chat","name","status"?,"pid"?,"start"?,"holder"?}` |
 | `/session` | `{"chat","name"?,"session"?,"holder"?}` |
@@ -57,15 +57,15 @@ A loopback listener ignores credentials. Any other listener requires the token o
 
 ### Messages
 
-An ok `/messages` returns the newest `limit` messages across every chat, highest `seq` first. Each message includes `chat`. With `before`, only messages whose `seq` is less than `before` are returned, so the lowest `seq` of one result is the next `before`. A `before` less than 1 is refused. There is no command for this route.
+An ok `/messages` returns the newest `limit` messages across every chat, highest `position` first. Each message includes `chat` and `position`. With `before_position`, only messages whose `position` is less than it are returned, so the lowest `position` of one result is the next `before_position`. A `before_position` less than 1 is refused. There is no command for this route.
 
 ### Watch
 
-`/watch` takes `cursor`, `chat`, `rev`, `limit`, and `deadline`, each optional. `limit` is required with `cursor` and is a positive integer with no upper bound; the read cap of 1000 does not apply. `chat` uses the name grammar. A name with no chat matches no message and is not refused. `deadline` follows `/wait`. An ok watch returns `messages` with `seq` greater than `cursor`, oldest first, in that chat or every chat, at most `limit`, each with `chat`. It also returns `more`, true when further matching messages follow the last one returned, and `rev`. Omit `cursor` and the watch returns no messages and waits on `rev` alone. It returns at once when a matching message exists, when `rev` is omitted, or when `rev` differs from the current counter. Otherwise it blocks until one of those holds, the deadline passes (`timeout`), the connection drops, or the bus stops. `rev` is a change counter for the chat list, kept in bus memory. It starts at a random value below 2^53 when the bus starts, so a restarted bus does not return a value a caller still holds. Compare it for equality only. It increases on a create that inserted, on a close that changed the status, and on a stored send to a chat other than the one holding the newest message. An idempotent send and a close of a closed chat change nothing and wake no watch. Omit `rev` on the first watch. There is no command for this route.
+`/watch` takes `cursor`, `position`, `chat`, `rev`, `limit`, and `deadline`, each optional. `cursor` is a `seq` and goes only with `chat`. `position` goes only without `chat`. A `cursor` without `chat` is refused with `a cursor requires a chat`, a `position` with `chat` with `a position does not take a chat`, and a negative `position` with `position must be an integer greater than or equal to zero`. `limit` is required with `cursor` or `position` and is a positive integer with no upper bound; the read cap of 1000 does not apply. `chat` uses the name grammar. A name with no chat matches no message and is not refused. `deadline` follows `/wait`. An ok watch with `chat` returns that chat's `messages` with `seq` greater than `cursor`. Without `chat` it returns every chat's `messages` with `position` greater than `position`, each with its `position`. Both are oldest first, at most `limit`, each with `chat`. It also returns `more`, true when further matching messages follow the last one returned, and `rev`. Omit `cursor` and `position` and the watch returns no messages and waits on `rev` alone. It returns at once when a matching message exists, when `rev` is omitted, or when `rev` differs from the current counter. Otherwise it blocks until one of those holds, the deadline passes (`timeout`), the connection drops, or the bus stops. `rev` is a change counter for the chat list, kept in bus memory. It starts at a random value below 2^53 when the bus starts, so a restarted bus does not return a value a caller still holds. Compare it for equality only. It increases on a create that inserted, on a close that changed the status, and on a stored send to a chat other than the one holding the newest message. An idempotent send and a close of a closed chat change nothing and wake no watch. Omit `rev` on the first watch. There is no command for this route.
 
 ### Sequence and cursors
 
-`seq` is assigned at commit. It increases across the whole store and within each chat, with gaps, so one chat's messages need not be numbered 1, 2, 3. A cursor is a `seq` the caller has seen. `cursor` `0` means the caller has seen no message. The bus does not store cursors or transaction ids except the txid recorded on an accepted message. The caller passes both on each call.
+`seq` is assigned at commit. It counts from 1 within a chat, with no gaps, in commit order, and a message is identified by its chat and its `seq`. `position` is a message's place in commit order across every chat. It identifies no message and appears only on `/messages` and a `/watch` without `chat`. A cursor is a `seq` the caller has seen in one chat. `cursor` `0` means the caller has seen no message. The bus does not store cursors or transaction ids except the txid recorded on an accepted message. The caller passes both on each call.
 
 ### Create
 

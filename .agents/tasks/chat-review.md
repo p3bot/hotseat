@@ -18,7 +18,7 @@ The material is appended at the bottom of these instructions. Expect some or all
 
 Before reviewing, list which of these are present. A missing input limits what can be found. Name the limit in the report and do not guess what the missing log would have shown.
 
-Order everything by time. A message's `seq` is commit order within the store. Line up each message with the bus log call that stored it, the `run` event that launched its sender, and the agent log turn that issued the send.
+Order everything by time. A message's `seq` is commit order within its chat, and does not order messages of different chats. Line up each message with the bus log call that stored it, the `run` event that launched its sender, and the agent log turn that issued the send.
 
 The bus is read-only for this review. Do not run `hotseat chat send`, `hotseat run`, `hotseat chat join`, `hotseat bus stop`, or anything else that writes to the bus or the store. Read-only commands (`hotseat chat status`, `hotseat chat members`, `tk design get`) are allowed only when a finding turns on a fact the material does not hold.
 

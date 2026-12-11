@@ -722,8 +722,9 @@ func TestSecondRunMintsOneCodeAndDoesNotSendIntoTheFirst(t *testing.T) {
 		_, _, _ = h.run(cctx, cfg)
 	}()
 	deadline := time.Now().Add(8 * time.Second)
+	// The chat exists before its instructions do, and a cancel between the two leaves none.
 	for time.Now().Before(deadline) {
-		if _, ok := h.chat("foo-x234-review-ticket"); ok {
+		if _, ok := h.chat("foo-x234-review-ticket"); ok && len(h.messages("foo-x234-review-ticket")) > 0 {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)

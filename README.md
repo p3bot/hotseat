@@ -161,7 +161,7 @@ body <<5
 hello
 ```
 
-Each send carries a transaction id, so a retry never stores a message twice. A `wait` blocks until a matching message arrives or a deadline passes.
+Each chat numbers its messages from `seq: 1`, and a chat name with a `seq` identifies a message. Each send carries a transaction id, so a retry never stores a message twice. A `wait` blocks until a matching message arrives or a deadline passes.
 
 ## Reference
 

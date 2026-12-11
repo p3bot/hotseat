@@ -27,8 +27,13 @@
 // generate one.
 // A message body is rendered as Markdown. The stored text stays in the
 // message. Markdown shows that text, and Copy writes it.
-// Each message row has id msg-<seq>. A message with re shows it in the
-// message foot as a link to /chats/{name}?before=<re+1>#msg-<re>, so
+// A message is identified by its chat and its seq, which counts from 1 in
+// that chat. Each message row has id msg-<chat>-<seq>. Messages orders and
+// pages by position, the bus's commit order across chats, which is never
+// shown. Its older groups are /?before_position=<position>, and a
+// transcript's are /chats/{name}?before=<seq>. Either view asked with the
+// other's parameter is answered 400. A message with re shows it in the
+// message foot as a link to /chats/{name}?before=<re+1>#msg-<name>-<re>, so
 // the referenced message is the top of that group, including one older than
 // the newest 50. A chat
 // named "." or ".." shows re as text. Send does not take re. A transcript
@@ -37,18 +42,22 @@
 // GET /events is a Server-Sent Events stream for one view: Messages with no
 // view parameter, a transcript with chat=<name>, Chats
 // with view=list, and a history view with chat=<name>&view=history.
-// It starts after query after=<seq> or the Last-Event-ID header, and the
-// header wins. view=list takes neither. A history stream watches with no
+// Messages starts after query position=<position> and a transcript after
+// query after=<seq>, or either after the Last-Event-ID header, which holds
+// the number of its view, and the header wins. view=list takes no parameter.
+// position with a chat and after without one are answered 400.
+// A history stream watches with no
 // cursor, sends chats and meta, and never sends message or reset.
 // It ignores Last-Event-ID, and after is answered 400. Each stream is its
-// own client of the bus and calls watch, not wait. It sends message with
-// id <seq> for each message of its view, chats with the Open and
+// own client of the bus and calls watch, not wait. It sends message for
+// each message of its view, with id <position> on Messages and <seq> on a
+// transcript, chats with the Open and
 // Closed sections and the search index, and, on a transcript, meta with the
 // side panel at stream start and when it changes. A view that missed more
 // than 50 of its messages gets reset, and the stream ends. A request that can
 // never succeed is answered 400 with a plain-text reason. A bus that is away
 // ends a 200 stream, so the browser reconnects. Event data comes from the
-// same template blocks as the pages. The stream position comes from the tab
+// same template blocks as the pages. The number a stream resumes after comes from the tab
 // and is not stored.
 // Each visible tab holds one stream for its view and updates in place,
 // except that a history view shows no new message. A new
@@ -56,10 +65,11 @@
 // highlight, and nothing is trimmed. Chats, the search index, and
 // the side panel follow the list. The open Send form, Markdown toggles, and
 // the search box are kept. A hidden tab closes its stream and catches up
-// from its last seq when it is visible again. On reset the tab reloads the
-// newest group of its view, without before, and opens a new stream from it.
+// from its last message when it is visible again. On reset the tab reloads the
+// newest group of its view, without before or before_position, and opens a
+// new stream from it.
 // A failed reload is retried after 2s, doubling to 30s, while the tab is
-// visible. The stream seq lives only in the tab's script and is not shown
+// visible. The stream number lives only in the tab's script and is not shown
 // or stored.
 // GET /favicon.svg serves the project icon, which every page links. It
 // calls no bus.

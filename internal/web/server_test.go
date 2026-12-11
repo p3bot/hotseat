@@ -205,7 +205,7 @@ func TestMessagesShowsTheNewestAcrossChats(t *testing.T) {
 	}
 }
 
-func TestMessagesLoadsTheNextOlderGroupByBefore(t *testing.T) {
+func TestMessagesLoadsTheNextOlderGroupByBeforePosition(t *testing.T) {
 	prev := groupLimit
 	groupLimit = 2
 	t.Cleanup(func() { groupLimit = prev })
@@ -224,30 +224,30 @@ func TestMessagesLoadsTheNextOlderGroupByBefore(t *testing.T) {
 	if three < 0 || two < three || strings.Contains(first, ">one<") {
 		t.Fatalf("newest group three %d two %d\n%s", three, two, first)
 	}
-	if !strings.Contains(first, `data-seq="3" data-chat="alpha"`) || !strings.Contains(first, `data-seq="2" data-chat="beta"`) {
+	if !strings.Contains(first, `data-seq="2" data-position="3" data-chat="alpha"`) || !strings.Contains(first, `data-seq="1" data-position="2" data-chat="beta"`) {
 		t.Fatalf("items\n%s", first)
 	}
 	href := attr(t, first, `id="more" data-next="`)
-	if href != "/?before=2" {
+	if href != "/?before_position=2" {
 		t.Fatalf("href %s", href)
 	}
 	if !strings.Contains(first, `id="group-error"`) {
 		t.Fatalf("no place for a failed load\n%s", first)
 	}
 	_, next, _ := getPage(t, page.URL+href)
-	if strings.Contains(next, ">three<") || strings.Contains(next, ">two<") || !strings.Contains(next, `data-seq="1" data-chat="alpha"`) || !strings.Contains(next, ">one<") {
+	if strings.Contains(next, ">three<") || strings.Contains(next, ">two<") || !strings.Contains(next, `data-seq="1" data-position="1" data-chat="alpha"`) || !strings.Contains(next, ">one<") {
 		t.Fatalf("older group\n%s", next)
 	}
 	if strings.Contains(next, `id="more"`) {
 		t.Fatalf("oldest group offered another\n%s", next)
 	}
-	_, past, _ := getPage(t, page.URL+"/?before=1")
+	_, past, _ := getPage(t, page.URL+"/?before_position=1")
 	if !strings.Contains(past, `id="empty">No messages.<`) || strings.Contains(past, `id="more"`) {
 		t.Fatalf("below the oldest\n%s", past)
 	}
 	for _, bad := range []string{"abc", "0", "-3"} {
-		_, body, _ := getPage(t, page.URL+"/?before="+bad)
-		if !strings.Contains(body, `id="notice">`+bus.ReasonBeforeRange+`<`) || strings.Contains(body, `id="messages"`) || strings.Contains(body, `id="empty"`) {
+		_, body, _ := getPage(t, page.URL+"/?before_position="+bad)
+		if !strings.Contains(body, `id="notice">`+bus.ReasonBeforePositionRange+`<`) || strings.Contains(body, `id="messages"`) || strings.Contains(body, `id="empty"`) {
 			t.Fatalf("before %s\n%s", bad, body)
 		}
 	}
@@ -357,7 +357,7 @@ func TestReadShowsNewestThenOlderGroup(t *testing.T) {
 
 	for _, before := range []string{"abc", "0", "-3"} {
 		_, bad, _ := getPage(t, page.URL+"/chats/job?before="+before)
-		if !strings.Contains(bad, `id="notice">`+bus.ReasonBeforeRange+`<`) || strings.Contains(bad, `id="transcript"`) {
+		if !strings.Contains(bad, `id="notice">`+noticeBeforeRange+`<`) || strings.Contains(bad, `id="transcript"`) {
 			t.Fatalf("before %s\n%s", before, bad)
 		}
 	}
@@ -1025,13 +1025,13 @@ func TestProtocolIsListReadSend(t *testing.T) {
 	}
 	assertOmits(t, "read page", body, token)
 
-	_, _, _ = getPage(t, page.URL+"/?before=4")
+	_, _, _ = getPage(t, page.URL+"/?before_position=4")
 	got = take()
-	older := bus.PathMessages + " " + auth + ` {"limit":` + strconv.FormatInt(groupLimit, 10) + `,"before":4}`
+	older := bus.PathMessages + " " + auth + ` {"limit":` + strconv.FormatInt(groupLimit, 10) + `,"before_position":4}`
 	if len(got) != 2 || got[0] != list || got[1] != older {
 		t.Fatalf("older messages %#v", got)
 	}
-	_, _, _ = getPage(t, page.URL+"/?before=0")
+	_, _, _ = getPage(t, page.URL+"/?before_position=0")
 	if got = take(); len(got) != 1 || got[0] != list {
 		t.Fatalf("bad messages before called %#v", got)
 	}

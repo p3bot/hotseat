@@ -69,9 +69,9 @@ type messageItem struct {
 	Message client.Message
 }
 
-// Anchor is the element id of this message. seq is unique across the store, so it is unique on a page.
+// Anchor is the element id of this message.
 func (m messageItem) Anchor() string {
-	return messageAnchor(m.Message.Seq)
+	return messageAnchor(m.Chat, m.Message.Seq)
 }
 
 // ReHref links the message re names: its chat's history group with
@@ -81,11 +81,12 @@ func (m messageItem) ReHref() string {
 		return ""
 	}
 	re := *m.Message.Re
-	return olderHref(m.Href, re+1) + "#" + messageAnchor(re)
+	return olderHref(m.Href, paramBefore, re+1) + "#" + messageAnchor(m.Chat, re)
 }
 
-func messageAnchor(seq int64) string {
-	return "msg-" + strconv.FormatInt(seq, 10)
+// messageAnchor names a message by chat and seq. The seq follows the last '-', so no two pairs collide.
+func messageAnchor(chat string, seq int64) string {
+	return "msg-" + chat + "-" + strconv.FormatInt(seq, 10)
 }
 
 type indexEntry struct {
@@ -557,7 +558,7 @@ pre.body.source { white-space: pre-wrap; overflow-wrap: anywhere; margin: 1rem 0
   var historySection = view.history ? document.getElementById(view.region) : null;
   var historyView = !!(historySection && historySection.hasAttribute("data-history"));
   function pageView(path) {
-    if (path === "/") return { list: "messages", empty: "empty", region: "main", url: "/", stream: "/events?", loadNotice: true };
+    if (path === "/") return { list: "messages", empty: "empty", region: "main", url: "/", stream: "/events?", after: "position", order: "data-position", loadNotice: true };
     if (path === "/chats") return { sections: true, stream: "/events?view=list", loadNotice: true };
     var m = /^\/chats\/([^\/]+)(\/messages)?$/.exec(path);
     if (!m) return null;
@@ -570,6 +571,8 @@ pre.body.source { white-space: pre-wrap; overflow-wrap: anywhere; margin: 1rem 0
       region: "transcript-section",
       url: "/chats/" + m[1],
       stream: "/events?chat=" + encodeURIComponent(name) + "&",
+      after: "after",
+      order: "data-seq",
       history: "/events?chat=" + encodeURIComponent(name) + "&view=history",
       // After a failed Send the notice explains the send, which a reload does not undo.
       loadNotice: !m[2]
@@ -679,21 +682,25 @@ pre.body.source { white-space: pre-wrap; overflow-wrap: anywhere; margin: 1rem 0
       el.removeEventListener("animationend", done);
     });
   }
-  function seqOf(el) {
-    var n = Number(el.getAttribute("data-seq"));
+  // The number the stream resumes after: a position on Messages, a seq on a transcript.
+  function markOf(el) {
+    var n = Number(el.getAttribute(view.order));
     return n > 0 ? n : 0;
   }
-  function pageSeq() {
+  function pageMark() {
     var list = document.getElementById(view.list);
     var top = 0;
     if (!list) return top;
     var items = list.children;
-    for (var i = 0; i < items.length; i++) if (seqOf(items[i]) > top) top = seqOf(items[i]);
+    for (var i = 0; i < items.length; i++) if (markOf(items[i]) > top) top = markOf(items[i]);
     return top;
   }
-  function listed(list, n) {
+  function listed(list, item) {
+    var chat = item.getAttribute("data-chat"), seq = item.getAttribute("data-seq");
     var items = list.children;
-    for (var i = 0; i < items.length; i++) if (seqOf(items[i]) === n) return true;
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].getAttribute("data-chat") === chat && items[i].getAttribute("data-seq") === seq) return true;
+    }
     return false;
   }
   function insertMessage(list, empty, item) {
@@ -711,13 +718,13 @@ pre.body.source { white-space: pre-wrap; overflow-wrap: anywhere; margin: 1rem 0
   }
 
   var source = null;
-  var seq = view.list ? pageSeq() : 0;
+  var mark = view.list ? pageMark() : 0;
   var reloading = false;
   var reloadDue = false;
   function openStream() {
     if (source || reloading || document.visibilityState === "hidden") return;
     if (historyView) source = new EventSource(view.history);
-    else source = new EventSource(view.list ? view.stream + "after=" + seq : view.stream);
+    else source = new EventSource(view.list ? view.stream + view.after + "=" + mark : view.stream);
     source.addEventListener("chats", applyChats);
     if (view.meta) source.addEventListener("meta", applyMeta);
     if (view.list && !historyView) {
@@ -737,12 +744,12 @@ pre.body.source { white-space: pre-wrap; overflow-wrap: anywhere; margin: 1rem 0
   function applyMessage(event) {
     var item = parseHTML(event.data).querySelector("li.message");
     if (!item) return;
-    var n = seqOf(item);
-    if (n > seq) seq = n;
+    var n = markOf(item);
+    if (n > mark) mark = n;
     if (groupMissing()) { reset(); return; }
     var list = document.getElementById(view.list);
     var empty = document.getElementById(view.empty);
-    if (list && listed(list, n)) return;
+    if (list && listed(list, item)) return;
     insertMessage(list, empty, document.importNode(item, true));
   }
   function replaceFrom(doc, id) {
@@ -855,15 +862,15 @@ pre.body.source { white-space: pre-wrap; overflow-wrap: anywhere; margin: 1rem 0
     cancelRetry();
     reloading = true;
     reloadDue = false;
-    // The view URL has no before, so an older group cannot reload itself and reset again.
+    // The view URL has no older-group bound, so an older group cannot reload itself and reset again.
     fetchPage(view.url).then(function (got) {
       if (!got.ok || !groupOk(got.doc)) { reloadFailed(groupFailure(got.doc, newestFailed)); return; }
       replaceRegion(got.doc);
       clearLoadNotice();
       reloading = false;
       retryDelay = 0;
-      seq = pageSeq();
-      if (/[?&]before=/.test(location.search)) history.replaceState(history.state, "", view.url);
+      mark = pageMark();
+      if (/[?&]before(_position)?=/.test(location.search)) history.replaceState(history.state, "", view.url);
       observeMore();
       openStream();
     }).catch(function () {
@@ -906,7 +913,7 @@ pre.body.source { white-space: pre-wrap; overflow-wrap: anywhere; margin: 1rem 0
 </dl>
 </aside>{{end}}{{define "chatRows"}}{{range .}}<li class="chat"><p class="chat-name">{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}<span class="name">{{.Name}}</span>{{end}}</p>{{if or .Task .Ticket .Seat}}<dl class="chat-binding">{{if .Task}}<div><dt>Task</dt><dd>{{.Task}}</dd></div>{{end}}{{if .Ticket}}<div><dt>Ticket</dt><dd>{{.Ticket}}</dd></div>{{end}}{{if .Seat}}<div><dt>Seat</dt><dd>{{.Seat}}</dd></div>{{end}}</dl>{{end}}</li>
 {{end}}{{end}}
-{{define "messageItem"}}<li class="message" id="{{.Anchor}}" data-seq="{{.Message.Seq}}" data-chat="{{.Chat}}"><p class="where">{{if .Href}}<a href="{{.Href}}">{{.Chat}}</a>{{else}}{{.Chat}}{{end}}</p>
+{{define "messageItem"}}<li class="message" id="{{.Anchor}}" data-seq="{{.Message.Seq}}"{{with .Message.Position}} data-position="{{.}}"{{end}} data-chat="{{.Chat}}"><p class="where">{{if .Href}}<a href="{{.Href}}">{{.Chat}}</a>{{else}}{{.Chat}}{{end}}</p>
 {{template "messageMeta" .Message}}
 {{template "messageBody" .Message}}
 {{template "messageFoot" .}}

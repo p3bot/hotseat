@@ -359,7 +359,7 @@ func TestRecordAndRecordsLeaveRevAndWakeNoWatch(t *testing.T) {
 	put := kindSender(t, base, "job")
 	turn, finding := put("turn"), put("finding")
 	rev := currentRev(t, base)
-	got := watchAsync(t, base, map[string]any{"cursor": finding, "limit": 10, "rev": rev, "deadline": "1s"})
+	got := watchAsync(t, base, map[string]any{"chat": "job", "cursor": finding, "limit": 10, "rev": rev, "deadline": "1s"})
 	awaitBlock(t, blocked)
 	mustRecord(t, base, record("job", "set", map[string]any{"turn": turn, "findings": []int64{finding}}))
 	noBlock(t, blocked)

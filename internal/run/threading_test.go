@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/p3bot/hotseat/internal/bus"
 	"github.com/p3bot/hotseat/internal/client"
@@ -548,4 +549,45 @@ func TestContinueSkipsAFinishedSetWhoseOnlyFindingIsRejected(t *testing.T) {
 		t.Fatalf("follow-ups %d", n)
 	}
 	wantErrors(t, msgs, errLine("bravo", classBadFinding, bad.Seq))
+}
+
+func TestRunNumbersItsChatFromOneBesideOtherChats(t *testing.T) {
+	h := newHarness(t)
+	if res := h.do("create", client.CreateRequest{Name: "earlier"}); res.Outcome != bus.OutcomeOK {
+		t.Fatalf("create: %s", res.Reason)
+	}
+	for range 3 {
+		h.send("earlier", "alpha", kindSay, "before the run", []string{})
+	}
+	h.review("alpha", "bravo")
+	h.script("bravo", on(promptTurn, withRe(says(kindFinding, "alpha", "bravo"), "1"), says(kindSay, "alpha")))
+	h.script("alpha", on(promptFollow, says(kindDone, "owner")))
+	cctx, cancel := ctx()
+	defer cancel()
+	res := h.awaitRun(h.goRun(cctx, h.team("alpha", "alpha", "bravo")), 25*time.Second)
+	if res.err != nil || res.out.outcome() != "done" {
+		t.Fatalf("%v\n%s", res.err, res.out)
+	}
+	var name string
+	for _, c := range *h.do("list", struct{}{}).Chats {
+		if c.Name != "earlier" {
+			name = c.Name
+		}
+	}
+	msgs := h.messages(name)
+	for i, m := range msgs {
+		if m.Seq != int64(i+1) {
+			t.Fatalf("message %d has seq %d", i, m.Seq)
+		}
+	}
+	turn := first(msgs, "alpha", kindTurn)
+	c := h.launchesWith("bravo", promptTurn)
+	if len(c) != 1 || !strings.Contains(c[0].Stdin, reCommand(kindFinding, turn.Seq)) {
+		t.Fatalf("turn %d prompt %+v", turn.Seq, c)
+	}
+	// The finding named seq 1, the instructions, so the error names that finding by its seq in this chat.
+	finding := first(msgs, "bravo", kindFinding)
+	if e := ofKind(msgs, kindError); msgs[0].Kind != kindInstructions || len(e) != 1 || reOf(e[0]) != finding.Seq {
+		t.Fatalf("first %+v errors %+v", msgs[0], e)
+	}
 }

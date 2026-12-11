@@ -17,16 +17,21 @@ import (
 // watchQuery is one watch after the JSON object has been decoded.
 // Each has field is false when the caller omitted that field.
 type watchQuery struct {
-	chat      string
-	hasChat   bool
-	cursor    int64
-	hasCursor bool
-	limit     int64
-	hasLimit  bool
-	rev       uint64
-	hasRev    bool
-	deadline  waitLimit
+	chat    string
+	hasChat bool
+	// cursor is a seq of chat. position is a position across every chat.
+	cursor      int64
+	hasCursor   bool
+	position    int64
+	hasPosition bool
+	limit       int64
+	hasLimit    bool
+	rev         uint64
+	hasRev      bool
+	deadline    waitLimit
 }
+
+func (q watchQuery) hasBound() bool { return q.hasCursor || q.hasPosition }
 
 func (q watchQuery) validate() error {
 	if q.hasChat {
@@ -34,10 +39,19 @@ func (q watchQuery) validate() error {
 			return err
 		}
 	}
+	if q.hasCursor && !q.hasChat {
+		return rule(ReasonCursorNeedsChat)
+	}
+	if q.hasPosition && q.hasChat {
+		return rule(ReasonPositionWithChat)
+	}
 	if q.hasCursor && q.cursor < 0 {
 		return rule(ReasonCursorRange)
 	}
-	if q.hasCursor && !q.hasLimit {
+	if q.hasPosition && q.position < 0 {
+		return rule(ReasonPositionRange)
+	}
+	if q.hasBound() && !q.hasLimit {
 		return rule(ReasonLimitRequired)
 	}
 	if q.hasLimit && (q.limit < 1 || q.limit > math.MaxInt) {
@@ -46,7 +60,8 @@ func (q watchQuery) validate() error {
 	return nil
 }
 
-// Watch returns messages after the cursor and the current rev.
+// Watch returns messages after the cursor of one chat, or after the position
+// across every chat, and the current rev.
 // It returns at once when a matching message exists, when rev is omitted, or
 // when rev differs from the current counter. Otherwise it blocks until one of
 // those holds, the deadline passes, ctx ends, or the bus stops. The waiter is added
@@ -113,8 +128,15 @@ func (s *Service) Watch(ctx context.Context, q watchQuery) (Result, error) {
 // evalWatch reads the watch result. The caller holds s.mu.
 func (s *Service) evalWatch(ctx context.Context, q watchQuery) (Result, bool, error) {
 	res := Result{Outcome: OutcomeOK, Messages: []store.Message{}, Rev: s.rev}
-	if q.hasCursor {
-		msgs, more, err := s.store.After(ctx, q.chat, q.cursor, int(q.limit))
+	if q.hasBound() {
+		var msgs []store.Message
+		var more bool
+		var err error
+		if q.hasCursor {
+			msgs, more, err = s.store.After(ctx, q.chat, q.cursor, int(q.limit))
+		} else {
+			msgs, more, err = s.store.AfterPosition(ctx, q.position, int(q.limit))
+		}
 		if err != nil {
 			fres, ferr := s.fail(err, "watch")
 			return fres, false, ferr

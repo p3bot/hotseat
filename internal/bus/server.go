@@ -333,8 +333,8 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 func (s *server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	var req struct {
-		Limit  *int64 `json:"limit"`
-		Before *int64 `json:"before"`
+		Limit          *int64 `json:"limit"`
+		BeforePosition *int64 `json:"before_position"`
 	}
 	if !s.decode(w, r, "messages", "", start, &req) {
 		return
@@ -347,7 +347,7 @@ func (s *server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		s.finish(w, "messages", "", start, refused(ReasonLimitRange), nil)
 		return
 	}
-	res, err := s.svc.Messages(r.Context(), int(*req.Limit), req.Before)
+	res, err := s.svc.Messages(r.Context(), int(*req.Limit), req.BeforePosition)
 	s.finish(w, "messages", "", start, res, err)
 }
 
@@ -426,6 +426,7 @@ func (s *server) handleWatch(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Chat     *string         `json:"chat"`
 		Cursor   *int64          `json:"cursor"`
+		Position *int64          `json:"position"`
 		Rev      *uint64         `json:"rev"`
 		Limit    *int64          `json:"limit"`
 		Deadline json.RawMessage `json:"deadline"`
@@ -434,13 +435,15 @@ func (s *server) handleWatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := watchQuery{
-		chat:      deref(req.Chat),
-		hasChat:   req.Chat != nil,
-		cursor:    derefInt(req.Cursor),
-		hasCursor: req.Cursor != nil,
-		limit:     derefInt(req.Limit),
-		hasLimit:  req.Limit != nil,
-		hasRev:    req.Rev != nil,
+		chat:        deref(req.Chat),
+		hasChat:     req.Chat != nil,
+		cursor:      derefInt(req.Cursor),
+		hasCursor:   req.Cursor != nil,
+		position:    derefInt(req.Position),
+		hasPosition: req.Position != nil,
+		limit:       derefInt(req.Limit),
+		hasLimit:    req.Limit != nil,
+		hasRev:      req.Rev != nil,
 	}
 	if req.Rev != nil {
 		q.rev = *req.Rev
@@ -743,6 +746,8 @@ type wireMessage struct {
 	Kind string   `json:"kind"`
 	Re   *int64   `json:"re"`
 	Chat string   `json:"chat,omitempty"`
+	// Position is set only by the cross-chat reads. A stored position is never zero.
+	Position int64 `json:"position,omitempty"`
 }
 
 type wireChat struct {
@@ -846,15 +851,16 @@ func toWireMessage(m store.Message) wireMessage {
 		to = []string{}
 	}
 	return wireMessage{
-		Seq:  m.Seq,
-		Time: m.Time,
-		From: m.From,
-		To:   to,
-		Body: m.Body,
-		TxID: m.TxID,
-		Kind: m.Kind,
-		Re:   m.Re,
-		Chat: m.Chat,
+		Seq:      m.Seq,
+		Time:     m.Time,
+		From:     m.From,
+		To:       to,
+		Body:     m.Body,
+		TxID:     m.TxID,
+		Kind:     m.Kind,
+		Re:       m.Re,
+		Chat:     m.Chat,
+		Position: m.Position,
 	}
 }
 

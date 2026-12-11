@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,15 +37,15 @@ func TestEventsCatchesUpThenListsThenStaysLive(t *testing.T) {
 	second := sendSeq(t, addr, token, "job", "m2")
 	third := sendSeq(t, addr, token, "job", "m3")
 
-	s := openEvents(t, page.URL+"/events?after="+strconv.FormatInt(first, 10), nil)
+	s := openEvents(t, page.URL+"/events?position="+strconv.FormatInt(first, 10), nil)
 	if ev := s.nextRecord(t); ev.Retry != strconv.Itoa(streamRetry) || ev.Name != "" {
 		t.Fatalf("stream does not start with retry: %+v", ev)
 	}
-	expectMessage(t, s.next(t), second, "job")
-	expectMessage(t, s.next(t), third, "job")
+	expectPlaced(t, s.next(t), "job", second, second)
+	expectPlaced(t, s.next(t), "job", third, third)
 	expectChats(t, s.next(t))
 	fourth := sendSeq(t, addr, token, "job", "m4")
-	expectMessage(t, s.next(t), fourth, "job")
+	expectPlaced(t, s.next(t), "job", fourth, fourth)
 
 	s.close()
 	assertOmits(t, "stream", s.raw(), token)
@@ -97,7 +98,7 @@ func TestListStreamSendsNoMessages(t *testing.T) {
 	createChat(t, addr, "", "a")
 	sendSeq(t, addr, "", "a", "a1")
 
-	s := openEvents(t, page.URL+"/events?view=list&after=999", nil)
+	s := openEvents(t, page.URL+"/events?view=list", nil)
 	expectChats(t, s.next(t))
 	sendSeq(t, addr, "", "a", "a2")
 	createChat(t, addr, "", "c")
@@ -207,7 +208,7 @@ func TestLiveBurstWiderThanAGroupArrivesWithoutReset(t *testing.T) {
 	release := make(chan struct{})
 	proxy.set(func(p *busProxy) { p.hold = release })
 	seqs := []int64{sendSeq(t, addr, "", "job", "m0")}
-	expectMessage(t, s.next(t), seqs[0], "job")
+	expectPlaced(t, s.next(t), "job", seqs[0], seqs[0])
 	proxy.waitCount(t, bus.PathWatch, 3)
 	for i := 1; i <= 5; i++ {
 		seqs = append(seqs, sendSeq(t, addr, "", "job", "m"+strconv.Itoa(i)))
@@ -215,7 +216,7 @@ func TestLiveBurstWiderThanAGroupArrivesWithoutReset(t *testing.T) {
 	proxy.set(func(p *busProxy) { p.hold = nil })
 	close(release)
 	for _, seq := range seqs[1:] {
-		expectMessage(t, s.next(t), seq, "job")
+		expectPlaced(t, s.next(t), "job", seq, seq)
 	}
 	if n := proxy.count(bus.PathWatch); n < 5 {
 		t.Fatalf("watch calls %d, want the burst read in groups of %d", n, groupLimit)
@@ -253,7 +254,7 @@ func TestStreamLogsFailedWatchAndDisconnectWithoutBodies(t *testing.T) {
 	assertOmits(t, "logs", logs.String(), "body secret-txid", "line two", "secret-txid")
 
 	refusals := []string{
-		page.URL + "/events?after=x",
+		page.URL + "/events?position=x",
 		page.URL + "/events?chat=" + url.QueryEscape("bad name"),
 	}
 	for _, rawURL := range refusals {
@@ -261,7 +262,7 @@ func TestStreamLogsFailedWatchAndDisconnectWithoutBodies(t *testing.T) {
 			t.Fatalf("%s: %d %s", rawURL, status, body)
 		}
 	}
-	logs.waitFor(t, `msg=call op=events outcome=refused reason="after must be an integer of at least 0"`)
+	logs.waitFor(t, `msg=call op=events outcome=refused reason="position must be an integer of at least 0"`)
 	logs.waitFor(t, `msg=call op=events view=transcript chat="bad name" outcome=refused reason="`+bus.ReasonBadChat+`"`)
 }
 
@@ -276,7 +277,7 @@ func TestStreamEndsWhenAWatchFails(t *testing.T) {
 	proxy.waitCount(t, bus.PathWatch, 2)
 	proxy.set(func(p *busProxy) { p.failWatch = true })
 	seq := sendSeq(t, addr, "", "job", "m1")
-	expectMessage(t, s.next(t), seq, "job")
+	expectPlaced(t, s.next(t), "job", seq, seq)
 	s.expectEnd(t)
 }
 
@@ -288,7 +289,7 @@ func TestFailedListEndsStreamAndReconnectSendsTheChange(t *testing.T) {
 	seq := sendSeq(t, addr, "", "job", "m1")
 
 	s := openEvents(t, page.URL+"/events", nil)
-	expectMessage(t, s.next(t), seq, "job")
+	expectPlaced(t, s.next(t), "job", seq, seq)
 	expectChats(t, s.next(t))
 	proxy.set(func(p *busProxy) { p.failList = true })
 	createChat(t, addr, "", "later")
@@ -330,17 +331,17 @@ func TestReconnectResumesFromLastEventIDOverStaleAfter(t *testing.T) {
 	one := sendSeq(t, addr, "", "job", "m1")
 	two := sendSeq(t, addr, "", "job", "m2")
 
-	s := openEvents(t, page.URL+"/events?after=0", nil)
-	expectMessage(t, s.next(t), one, "job")
-	expectMessage(t, s.next(t), two, "job")
+	s := openEvents(t, page.URL+"/events?position=0", nil)
+	expectPlaced(t, s.next(t), "job", one, one)
+	expectPlaced(t, s.next(t), "job", two, two)
 	expectChats(t, s.next(t))
 	s.close()
 
 	three := sendSeq(t, addr, "", "job", "m3")
 	four := sendSeq(t, addr, "", "job", "m4")
-	s = openEvents(t, page.URL+"/events?after=0", http.Header{"Last-Event-ID": {strconv.FormatInt(two, 10)}})
-	expectMessage(t, s.next(t), three, "job")
-	expectMessage(t, s.next(t), four, "job")
+	s = openEvents(t, page.URL+"/events?position=0", http.Header{"Last-Event-ID": {strconv.FormatInt(two, 10)}})
+	expectPlaced(t, s.next(t), "job", three, three)
+	expectPlaced(t, s.next(t), "job", four, four)
 	expectChats(t, s.next(t))
 }
 
@@ -352,7 +353,7 @@ func TestReorderingSendSendsChatsOnEveryView(t *testing.T) {
 	createChat(t, addr, "", "b")
 	last := strconv.FormatInt(sendSeq(t, addr, "", "a", "a0"), 10)
 
-	all := openEvents(t, page.URL+"/events?after="+last, nil)
+	all := openEvents(t, page.URL+"/events?position="+last, nil)
 	tr := openEvents(t, page.URL+"/events?chat=a&after="+last, nil)
 	list := openEvents(t, page.URL+"/events?view=list", nil)
 	for _, s := range []*sseStream{all, tr, list} {
@@ -362,10 +363,10 @@ func TestReorderingSendSendsChatsOnEveryView(t *testing.T) {
 
 	before := proxy.count(bus.PathList)
 	same := sendSeq(t, addr, "", "a", "a1")
-	expectMessage(t, all.next(t), same, "a")
+	expectPlaced(t, all.next(t), "a", same, 2)
 	expectMessage(t, tr.next(t), same, "a")
 	moved := sendSeq(t, addr, "", "b", "b1")
-	expectMessage(t, all.next(t), moved, "b")
+	expectPlaced(t, all.next(t), "b", moved, 3)
 	for _, s := range []*sseStream{all, tr, list} {
 		ev := s.next(t)
 		expectChats(t, ev)
@@ -448,15 +449,17 @@ func TestStreamThatCanNeverSucceedIs400BeforeBusCall(t *testing.T) {
 		query  string
 		header string
 	}{
-		{query: "after=-1"},
-		{query: "after=x"},
-		{query: "after="},
+		{query: "position=-1"},
+		{query: "position=x"},
+		{query: "position="},
 		{query: "chat=a&after=1.5"},
 		{header: "abc"},
-		{query: "after=3", header: "-2"},
+		{query: "position=3", header: "-2"},
 		{query: "view=all"},
 		{query: "view="},
 		{query: "view=list&chat=a"},
+		{query: "view=list&position=0"},
+		{query: "view=list&after=0"},
 		{query: "chat="},
 	}
 	for _, c := range cases {
@@ -481,10 +484,74 @@ func TestStreamThatCanNeverSucceedIs400BeforeBusCall(t *testing.T) {
 		t.Fatalf("bus-refused name: %d %q %q", status, hdr.Get("Content-Type"), body)
 	}
 
-	req := mustGet(t, page.URL+"/events?view=list&after=x")
+	req := mustGet(t, page.URL+"/events?view=list")
 	req.Header.Set("Last-Event-ID", "y")
 	s := openRequest(t, req)
 	expectChats(t, s.next(t))
+}
+
+func TestMessagesViewTellsApartTheSameSeqInTwoChats(t *testing.T) {
+	prev := groupLimit
+	groupLimit = 2
+	t.Cleanup(func() { groupLimit = prev })
+	addr := newBus(t, "", false)
+	page, _ := newPage(t, addr, "")
+	createChat(t, addr, "", "a")
+	createChat(t, addr, "", "b")
+	sendSeq(t, addr, "", "a", "a1")
+	sendSeq(t, addr, "", "b", "b1")
+	sendSeq(t, addr, "", "a", "a2")
+	sendSeq(t, addr, "", "b", "b2")
+
+	var ids []string
+	row := regexp.MustCompile(`<li class="message" id="(msg-[^"]+)"`)
+	for next := "/"; next != ""; {
+		_, body, _ := getPage(t, page.URL+next)
+		for _, m := range row.FindAllStringSubmatch(body, -1) {
+			ids = append(ids, m[1])
+		}
+		next = ""
+		if strings.Contains(body, `id="more" data-next="`) {
+			next = attr(t, body, `id="more" data-next="`)
+		}
+	}
+	if got := strings.Join(ids, " "); got != "msg-b-2 msg-a-2 msg-b-1 msg-a-1" {
+		t.Fatalf("paged %s", got)
+	}
+
+	s := openEvents(t, page.URL+"/events?position=2", nil)
+	expectPlaced(t, s.next(t), "a", 2, 3)
+	expectPlaced(t, s.next(t), "b", 2, 4)
+	s.close()
+	s = openEvents(t, page.URL+"/events?position=0", http.Header{"Last-Event-ID": {"3"}})
+	expectPlaced(t, s.next(t), "b", 2, 4)
+	expectChats(t, s.next(t))
+}
+
+func TestEachViewRefusesTheOtherViewsBound(t *testing.T) {
+	addr := newBus(t, "", false)
+	proxy := newBusProxy(t, addr)
+	page, _ := newPage(t, proxy.addr(), "")
+	for _, path := range []string{
+		"/?before=2",
+		"/chats/job?before_position=2",
+		"/events?after=0",
+		"/events?chat=job&position=0",
+		"/events?chat=job&view=history&position=0",
+	} {
+		if status, body, _ := doPage(t, mustGet(t, page.URL+path)); status != http.StatusBadRequest {
+			t.Fatalf("%s: %d %s", path, status, body)
+		}
+	}
+	_, body, _ := doPage(t, mustGet(t, page.URL+"/chats/job?before_position=2"))
+	for _, want := range []string{`<h1>job</h1>`, `action="/chats/job/messages"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("refused transcript lacks %s\n%s", want, body)
+		}
+	}
+	if n := proxy.count(""); n != 0 {
+		t.Fatalf("bus calls %d", n)
+	}
 }
 
 // sseEvent is one dispatched record. Comment and Retry records have no Name.
@@ -646,12 +713,23 @@ func (s *sseStream) expectEnd(t *testing.T) {
 	}
 }
 
+// expectMessage is a transcript stream event, whose id is the seq.
 func expectMessage(t *testing.T, ev sseEvent, seq int64, chat string) {
 	t.Helper()
 	n := strconv.FormatInt(seq, 10)
-	want := `<li class="message" id="msg-` + n + `" data-seq="` + n + `" data-chat="` + chat + `">`
+	want := `<li class="message" id="msg-` + chat + `-` + n + `" data-seq="` + n + `" data-chat="` + chat + `">`
 	if ev.Name != eventMessage || ev.ID != n || !strings.HasPrefix(ev.Data, want) || !strings.HasSuffix(ev.Data, "</li>") {
 		t.Fatalf("want message %s in %s, got %+v", n, chat, ev)
+	}
+}
+
+// expectPlaced is a Messages stream event, whose id is the position.
+func expectPlaced(t *testing.T, ev sseEvent, chat string, seq, position int64) {
+	t.Helper()
+	n, at := strconv.FormatInt(seq, 10), strconv.FormatInt(position, 10)
+	want := `<li class="message" id="msg-` + chat + `-` + n + `" data-seq="` + n + `" data-position="` + at + `" data-chat="` + chat + `">`
+	if ev.Name != eventMessage || ev.ID != at || !strings.HasPrefix(ev.Data, want) || !strings.HasSuffix(ev.Data, "</li>") {
+		t.Fatalf("want message %s/%s at %s, got %+v", chat, n, at, ev)
 	}
 }
 

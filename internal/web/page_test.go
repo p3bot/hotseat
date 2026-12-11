@@ -82,12 +82,12 @@ func TestEveryMessageItemNamesItsSeqAndChat(t *testing.T) {
 		items []string
 	}{
 		{name: "messages", page: messages, items: []string{
-			`<li class="message" id="msg-9" data-seq="9" data-chat="beta"><p class="where"><a href="/chats/beta">beta</a></p>`,
-			`<li class="message" id="msg-7" data-seq="7" data-chat=".."><p class="where">..</p>`,
+			`<li class="message" id="msg-beta-9" data-seq="9" data-chat="beta"><p class="where"><a href="/chats/beta">beta</a></p>`,
+			`<li class="message" id="msg-..-7" data-seq="7" data-chat=".."><p class="where">..</p>`,
 		}},
 		{name: "transcript", page: transcript, items: []string{
-			`<li class="message" id="msg-6" data-seq="6" data-chat="job"><p class="where"><a href="/chats/job">job</a></p>`,
-			`<li class="message" id="msg-4" data-seq="4" data-chat="job"><p class="where"><a href="/chats/job">job</a></p>`,
+			`<li class="message" id="msg-job-6" data-seq="6" data-chat="job"><p class="where"><a href="/chats/job">job</a></p>`,
+			`<li class="message" id="msg-job-4" data-seq="4" data-chat="job"><p class="where"><a href="/chats/job">job</a></p>`,
 		}},
 	}
 	for _, tc := range cases {
@@ -270,7 +270,7 @@ func sendMarked(html string) bool {
 
 func TestOlderGroupAppendsToEitherListAndAFailureKeepsTheMarker(t *testing.T) {
 	transcript := transcriptFixture("job", "/chats/job?before=3", 3)
-	messages := messagesFixture("/?before=3", 3)
+	messages := messagesFixture("/?before_position=3", 3)
 	pages := []struct {
 		name    string
 		page    page
@@ -289,7 +289,7 @@ func TestOlderGroupAppendsToEitherListAndAFailureKeepsTheMarker(t *testing.T) {
 		},
 		{
 			name: "messages", page: messages, url: "/", list: "messages",
-			marker: "/?before=3", further: "/?before=1",
+			marker: "/?before_position=3", further: "/?before_position=1",
 			at:    func(next string, seqs ...int64) page { return messagesFixture(next, seqs...) },
 			other: transcriptFixture("job", "", 2),
 		},
@@ -399,10 +399,10 @@ func TestStreamOpensForItsViewAfterTheHighestSeq(t *testing.T) {
 		url  string
 		want string
 	}{
-		{name: "messages", page: messagesFixture("", 9, 7), url: "/", want: "/events?after=9"},
-		{name: "messages empty", page: messagesFixture(""), url: "/", want: "/events?after=0"},
-		{name: "messages read failed", page: refused, url: "/", want: "/events?after=0"},
-		{name: "older group", page: messagesFixture("/?before=38", 39, 38), url: "/?before=40", want: "/events?after=39"},
+		{name: "messages", page: messagesFixture("", 9, 7), url: "/", want: "/events?position=9"},
+		{name: "messages empty", page: messagesFixture(""), url: "/", want: "/events?position=0"},
+		{name: "messages read failed", page: refused, url: "/", want: "/events?position=0"},
+		{name: "older group", page: messagesFixture("/?before_position=38", 39, 38), url: "/?before_position=40", want: "/events?position=39"},
 		{name: "transcript", page: transcriptFixture("job", "", 6, 4), url: "/chats/job", want: "/events?chat=job&after=6"},
 		{name: "refused send", page: transcriptFixture("job", "", 6), url: "/chats/job/messages", want: "/events?chat=job&after=6"},
 		{name: "chats", page: page{Kind: kindList}, url: "/chats", want: "/events?view=list"},
@@ -425,18 +425,18 @@ func TestStreamMessageInsertsAtTopOnceWithArrived(t *testing.T) {
 		chat string
 		list string
 	}{
-		{name: "messages", page: messagesFixture("", 7, 5), url: "/", chat: "beta", list: "messages"},
+		{name: "messages", page: messagesFixture("", 7, 5), url: "/", chat: "alpha", list: "messages"},
 		{name: "transcript", page: transcriptFixture("job", "", 7, 5), url: "/chats/job", chat: "job", list: "transcript"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			d := loadPage(t, renderPage(t, tc.page), tc.url, "")
-			d.emit("message", messageEvent(t, tc.chat, 9))
+			d.emit("message", viewEvent(t, tc.url, tc.chat, 9))
 			if d.str(`__seqs("`+tc.list+`")`) != "9,7,5" || d.str(`__arrived("`+tc.list+`")`) != "9" {
 				t.Fatalf("seqs %s arrived %s", d.str(`__seqs("`+tc.list+`")`), d.str(`__arrived("`+tc.list+`")`))
 			}
-			d.emit("message", messageEvent(t, tc.chat, 9))
-			d.emit("message", messageEvent(t, tc.chat, 5))
+			d.emit("message", viewEvent(t, tc.url, tc.chat, 9))
+			d.emit("message", viewEvent(t, tc.url, tc.chat, 5))
 			if got := d.str(`__seqs("` + tc.list + `")`); got != "9,7,5" {
 				t.Fatalf("known seq inserted again: %s", got)
 			}
@@ -452,6 +452,24 @@ func TestStreamMessageInsertsAtTopOnceWithArrived(t *testing.T) {
 	}
 }
 
+func TestMessagesStreamKnowsAMessageByChatAndSeqAndResumesByPosition(t *testing.T) {
+	p := page{Kind: kindMessages, Group: &messageGroup{Outcome: "ok", Messages: []messageItem{fixtureItem("alpha", 1)}}}
+	p.Group.Messages[0].Message.Position = 40
+	d := loadPage(t, renderPage(t, p), "/", "")
+	if got := d.str("__streamURLs()"); got != "/events?position=40" {
+		t.Fatalf("streams %q", got)
+	}
+	d.emit("message", placedEvent(t, "beta", 1, 41))
+	d.emit("message", placedEvent(t, "alpha", 1, 40))
+	if got := d.str(`__chats("messages") + " " + __seqs("messages")`); got != "beta,alpha 1,1" {
+		t.Fatalf("listed %q", got)
+	}
+	d.run(`__setVisibility("hidden"); __setVisibility("visible")`)
+	if got := d.str("__streamURLs()"); got != "/events?position=41" {
+		t.Fatalf("resumed %q", got)
+	}
+}
+
 func TestFirstStreamedMessageReplacesTheEmptyPlaceholder(t *testing.T) {
 	cases := []struct {
 		name, url, chat, list, empty string
@@ -463,7 +481,7 @@ func TestFirstStreamedMessageReplacesTheEmptyPlaceholder(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			d := loadPage(t, renderPage(t, tc.page), tc.url, "")
-			d.emit("message", messageEvent(t, tc.chat, 3))
+			d.emit("message", viewEvent(t, tc.url, tc.chat, 3))
 			if d.str(`__text_of("`+tc.empty+`")`) != "<none>" || d.str(`__seqs("`+tc.list+`")`) != "3" || d.str(`__text_of("group-error")`) != "" {
 				t.Fatalf("empty %s seqs %s", d.str(`__text_of("`+tc.empty+`")`), d.str(`__seqs("`+tc.list+`")`))
 			}
@@ -582,13 +600,13 @@ func TestArrivedFadesAndHoldsAStillTintUnderReducedMotion(t *testing.T) {
 
 func TestHiddenTabHoldsNoStream(t *testing.T) {
 	d := loadPage(t, renderPage(t, messagesFixture("", 5)), "/", "")
-	d.emit("message", messageEvent(t, "alpha", 8))
+	d.emit("message", placedEvent(t, "alpha", 8, 8))
 	d.run(`__setVisibility("hidden")`)
 	if got := d.str("__streamURLs()"); got != "" {
 		t.Fatalf("hidden streams %q", got)
 	}
 	d.run(`__setVisibility("visible")`)
-	if got := d.str("__streamURLs()"); got != "/events?after=8" {
+	if got := d.str("__streamURLs()"); got != "/events?position=8" {
 		t.Fatalf("visible streams %q", got)
 	}
 
@@ -597,13 +615,13 @@ func TestHiddenTabHoldsNoStream(t *testing.T) {
 		t.Fatalf("loaded hidden opened %s streams", got)
 	}
 	d.run(`__setVisibility("visible")`)
-	if got := d.str("__streamURLs()"); got != "/events?after=5" {
+	if got := d.str("__streamURLs()"); got != "/events?position=5" {
 		t.Fatalf("first visible %q", got)
 	}
 }
 
 func TestResetReloadsTheNewestGroupAndReopens(t *testing.T) {
-	d := loadPage(t, renderPage(t, messagesFixture("/?before=8", 9, 8)), "/", "")
+	d := loadPage(t, renderPage(t, messagesFixture("/?before_position=8", 9, 8)), "/", "")
 	d.serve(true, renderPage(t, messagesFixture("", 7, 6)))
 	d.run("__intersect()")
 	if got := d.str(`__seqs("messages")`); got != "9,8,7,6" {
@@ -611,19 +629,19 @@ func TestResetReloadsTheNewestGroupAndReopens(t *testing.T) {
 	}
 	d.run(`__pages.push({ hold: true })`)
 	d.emit("reset", "")
-	if got := d.str(`__fetches.join(" ")`); got != "/?before=8 streams=1 / streams=0" {
+	if got := d.str(`__fetches.join(" ")`); got != "/?before_position=8 streams=1 / streams=0" {
 		t.Fatalf("fetches %q", got)
 	}
 	d.run(`__setVisibility("hidden"); __setVisibility("visible")`)
 	if got := d.str("__sources.length + \" \" + __streamURLs()"); got != "1 " {
 		t.Fatalf("stream during reload %q", got)
 	}
-	d.set("__arg", renderPage(t, messagesFixture("/?before=119", 120, 119)))
+	d.set("__arg", renderPage(t, messagesFixture("/?before_position=119", 120, 119)))
 	d.run(`__release({ ok: true, html: __arg })`)
-	if got := d.str(`__seqs("messages") + " " + __arrived("messages") + " " + __attr("more", "data-next")`); got != "120,119  /?before=119" {
+	if got := d.str(`__seqs("messages") + " " + __arrived("messages") + " " + __attr("more", "data-next")`); got != "120,119  /?before_position=119" {
 		t.Fatalf("after reset %q", got)
 	}
-	if got := d.str("__streamURLs()"); got != "/events?after=120" {
+	if got := d.str("__streamURLs()"); got != "/events?position=120" {
 		t.Fatalf("reopened %q", got)
 	}
 	d.serve(true, renderPage(t, messagesFixture("", 118)))
@@ -634,18 +652,18 @@ func TestResetReloadsTheNewestGroupAndReopens(t *testing.T) {
 }
 
 func TestOlderLoadForAReplacedRegionIsDropped(t *testing.T) {
-	d := loadPage(t, renderPage(t, messagesFixture("/?before=8", 9, 8)), "/", "")
+	d := loadPage(t, renderPage(t, messagesFixture("/?before_position=8", 9, 8)), "/", "")
 	d.run(`__pages.push({ hold: true })`)
 	d.run("__intersect()")
-	d.serve(true, renderPage(t, messagesFixture("/?before=119", 120, 119)))
+	d.serve(true, renderPage(t, messagesFixture("/?before_position=119", 120, 119)))
 	d.emit("reset", "")
-	d.serve(true, renderPage(t, messagesFixture("/?before=118", 118)))
+	d.serve(true, renderPage(t, messagesFixture("/?before_position=118", 118)))
 	d.run("__intersect()")
-	if got := d.str(`__seqs("messages") + " " + __attr("more", "data-next")`); got != "120,119,118 /?before=118" {
+	if got := d.str(`__seqs("messages") + " " + __attr("more", "data-next")`); got != "120,119,118 /?before_position=118" {
 		t.Fatalf("stale older load blocked the new marker %q", got)
 	}
 	d.run(`__release({ network: true })`)
-	if got := d.str(`__seqs("messages") + " " + __attr("more", "data-next") + " " + __text_of("group-error")`); got != "120,119,118 /?before=118 " {
+	if got := d.str(`__seqs("messages") + " " + __attr("more", "data-next") + " " + __text_of("group-error")`); got != "120,119,118 /?before_position=118 " {
 		t.Fatalf("stale older load applied %q", got)
 	}
 	d.serve(true, renderPage(t, messagesFixture("", 117)))
@@ -728,7 +746,7 @@ func TestChatsOnAFailedReadReloadsAQuietGroup(t *testing.T) {
 		failed, fresh                        page
 	}{
 		{
-			name: "messages", url: "/", list: "messages", empty: "empty", stream: "/events?after=0",
+			name: "messages", url: "/", list: "messages", empty: "empty", stream: "/events?position=0",
 			failed: page{Kind: kindMessages, Group: &messageGroup{Outcome: "unavailable"}},
 			fresh:  messagesFixture(""),
 		},
@@ -781,7 +799,7 @@ func TestRecoveryClearsALoadNoticeButNotASendNotice(t *testing.T) {
 			recovered := tc.page
 			recovered.Group = fixtureGroup(tc.chat, "", 4)
 			d.serve(true, renderPage(t, recovered))
-			d.emit("message", messageEvent(t, tc.chat, 4))
+			d.emit("message", viewEvent(t, tc.url, tc.chat, 4))
 			if got := d.str(`__seqs("` + tc.list + `") + "|" + __text_of("notice")`); got != "4|"+tc.want {
 				t.Fatalf("after reload %q", got)
 			}
@@ -796,13 +814,13 @@ func TestRecoveryClearsALoadNoticeButNotASendNotice(t *testing.T) {
 }
 
 func TestResetFromAnOlderMessagesGroupDropsBeforeOnce(t *testing.T) {
-	d := loadPage(t, renderPage(t, messagesFixture("/?before=38", 39, 38)), "/?before=40", "")
-	d.serve(true, renderPage(t, messagesFixture("/?before=199", 200, 199)))
+	d := loadPage(t, renderPage(t, messagesFixture("/?before_position=38", 39, 38)), "/?before_position=40", "")
+	d.serve(true, renderPage(t, messagesFixture("/?before_position=199", 200, 199)))
 	d.emit("reset", "")
 	if got := d.str(`__fetches.join(" ") + "|" + __replaced.join(" ") + "|" + location.search`); got != "/ streams=0|/|" {
 		t.Fatalf("reload %q", got)
 	}
-	if got := d.str(`__sources.length + " " + __streamURLs()`); got != "2 /events?after=200" {
+	if got := d.str(`__sources.length + " " + __streamURLs()`); got != "2 /events?position=200" {
 		t.Fatalf("streams %q", got)
 	}
 }
@@ -830,7 +848,7 @@ func TestInsertKeepsTheReaderStillWithoutScrollAnchoring(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			setup := fmt.Sprintf("__anchoring = %t; %s; var __scroller = %s; __scroller.scrollTop = %d", tc.anchoring, tc.layout, tc.scroller, tc.top)
 			d := loadPage(t, renderPage(t, tc.page), tc.url, setup)
-			d.emit("message", messageEvent(t, tc.chat, 9))
+			d.emit("message", viewEvent(t, tc.url, tc.chat, 9))
 			if got := d.str("String(__scroller.scrollTop)"); got != fmt.Sprint(tc.want) {
 				t.Fatalf("scrollTop %s", got)
 			}
@@ -920,14 +938,39 @@ func fixtureGroup(chat, next string, seqs ...int64) *messageGroup {
 	return g
 }
 
+// messagesFixture is the Messages view of one chat, where each position equals its seq.
 func messagesFixture(next string, seqs ...int64) page {
-	return page{Kind: kindMessages, Group: fixtureGroup("alpha", next, seqs...)}
+	g := fixtureGroup("alpha", next, seqs...)
+	for i := range g.Messages {
+		g.Messages[i].Message.Position = g.Messages[i].Message.Seq
+	}
+	return page{Kind: kindMessages, Group: g}
 }
 
 func transcriptFixture(name, next string, seqs ...int64) page {
 	p := chatPage(name)
 	p.Group = fixtureGroup(name, next, seqs...)
 	return p
+}
+
+// viewEvent is the message event the stream of the page at url sends.
+func viewEvent(t *testing.T, url, chat string, seq int64) string {
+	t.Helper()
+	if url == "/" {
+		return placedEvent(t, chat, seq, seq)
+	}
+	return messageEvent(t, chat, seq)
+}
+
+func placedEvent(t *testing.T, chat string, seq, position int64) string {
+	t.Helper()
+	item := fixtureItem(chat, seq)
+	item.Message.Position = position
+	frag, err := renderBlock("messageItem", item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return frag
 }
 
 func messageEvent(t *testing.T, chat string, seq int64) string {
@@ -1419,6 +1462,11 @@ function __seqs(id) {
   var list = document.getElementById(id);
   if (!list) return "";
   return list.children.map(function (li) { return li.getAttribute("data-seq"); }).join(",");
+}
+function __chats(id) {
+  var list = document.getElementById(id);
+  if (!list) return "";
+  return list.children.map(function (li) { return li.getAttribute("data-chat"); }).join(",");
 }
 function __arrived(id) {
   var list = document.getElementById(id);

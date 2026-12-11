@@ -250,7 +250,7 @@ func TestMessagesReturnsTheNewestLimit(t *testing.T) {
 	}
 }
 
-func TestMessagesBeforeReturnsTheNewestBelowThatSeq(t *testing.T) {
+func TestMessagesBeforePositionReturnsTheNewestBelowIt(t *testing.T) {
 	base, _, _, _ := startServer(t, Options{})
 	create(t, base, "beta")
 	create(t, base, "alpha")
@@ -263,8 +263,8 @@ func TestMessagesBeforeReturnsTheNewestBelowThatSeq(t *testing.T) {
 	if all.Messages == nil || len(*all.Messages) != 4 {
 		t.Fatalf("all %+v", all.Messages)
 	}
-	third := (*all.Messages)[1].Seq
-	page := mustPost(t, base, PathMessages, map[string]any{"limit": 2, "before": third})
+	third := (*all.Messages)[1].Position
+	page := mustPost(t, base, PathMessages, map[string]any{"limit": 2, "before_position": third})
 	if page.Outcome != OutcomeOK || page.Messages == nil || len(*page.Messages) != 2 {
 		t.Fatalf("page %+v", page)
 	}
@@ -272,19 +272,19 @@ func TestMessagesBeforeReturnsTheNewestBelowThatSeq(t *testing.T) {
 	if got[0].Body != "a1" || got[0].Chat != "alpha" || got[1].Body != "b1" || got[1].Chat != "beta" {
 		t.Fatalf("order %+v", got)
 	}
-	oldest := mustPost(t, base, PathMessages, map[string]any{"limit": 2, "before": got[1].Seq})
+	oldest := mustPost(t, base, PathMessages, map[string]any{"limit": 2, "before_position": got[1].Position})
 	if oldest.Outcome != OutcomeOK || oldest.Messages == nil || len(*oldest.Messages) != 0 {
 		t.Fatalf("below the oldest %+v", oldest)
 	}
 }
 
-func TestMessagesRefusesBeforeBelowOne(t *testing.T) {
+func TestMessagesRefusesBeforePositionBelowOne(t *testing.T) {
 	base, _, _, _ := startServer(t, Options{})
 	create(t, base, "job")
 	send(t, base, "job", "alice", nil, "one", "k1")
 	for _, before := range []int64{0, -1} {
-		res := mustPost(t, base, PathMessages, map[string]any{"limit": 1, "before": before})
-		if res.Outcome != OutcomeRefused || res.Reason != ReasonBeforeRange || res.Messages != nil {
+		res := mustPost(t, base, PathMessages, map[string]any{"limit": 1, "before_position": before})
+		if res.Outcome != OutcomeRefused || res.Reason != ReasonBeforePositionRange || res.Messages != nil {
 			t.Fatalf("before %d = %+v", before, res)
 		}
 	}
@@ -336,8 +336,8 @@ func TestSendDurableRetryAndConflict(t *testing.T) {
 		t.Fatalf("message = %+v", first.Message)
 	}
 	other := send(t, base, "other", "alice", []string{"bob"}, "x", "k")
-	if other.Message == nil || other.Message.Seq != 2 {
-		t.Fatalf("store-wide seq = %+v", other.Message)
+	if other.Message == nil || other.Message.Seq != 1 {
+		t.Fatalf("other chat seq = %+v", other.Message)
 	}
 	retry := send(t, base, "job", "alice", []string{"bob", "carol"}, "hello", "k")
 	if retry.Outcome != OutcomeOK || retry.AlreadyStored == nil || !*retry.AlreadyStored || retry.Message.Seq != 1 {
@@ -355,7 +355,7 @@ func TestSendDurableRetryAndConflict(t *testing.T) {
 		t.Fatalf("different body = %+v", changed)
 	}
 	sender := send(t, base, "job", "erin", []string{"bob", "carol"}, "hello", "k")
-	if sender.Outcome != OutcomeOK || sender.AlreadyStored == nil || *sender.AlreadyStored || sender.Message == nil || sender.Message.Seq != 3 || sender.Message.From != "erin" || sender.Message.TxID != "k" {
+	if sender.Outcome != OutcomeOK || sender.AlreadyStored == nil || *sender.AlreadyStored || sender.Message == nil || sender.Message.Seq != 2 || sender.Message.From != "erin" || sender.Message.TxID != "k" {
 		t.Fatalf("different from = %+v", sender)
 	}
 	read := mustPost(t, base, PathRead, map[string]any{"chat": "job", "cursor": 0, "limit": 10})
@@ -363,7 +363,7 @@ func TestSendDurableRetryAndConflict(t *testing.T) {
 		t.Fatalf("transcript = %+v", read.Messages)
 	}
 	empty := send(t, base, "job", "alice", []string{}, "", "empty")
-	if empty.Outcome != OutcomeOK || empty.Message == nil || empty.Message.Body != "" || empty.Message.Seq != 4 {
+	if empty.Outcome != OutcomeOK || empty.Message == nil || empty.Message.Body != "" || empty.Message.Seq != 3 {
 		t.Fatalf("empty body = %+v", empty)
 	}
 	tag := send(t, base, "job", "alice", []string{"bob"}, "<tag>&", "tag")

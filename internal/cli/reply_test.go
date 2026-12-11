@@ -101,7 +101,10 @@ func TestSendReRefusalsNameTheRule(t *testing.T) {
 	create(t, ctx, addr, "job")
 	create(t, ctx, addr, "other")
 	sendChat(t, ctx, addr, "job", "alice", []string{"bob"}, "one", "k1")
-	sendChat(t, ctx, addr, "other", "alice", []string{"bob"}, "two", "k2")
+	// other reaches seq 4, which job does not have.
+	for _, key := range []string{"o1", "o2", "o3", "o4"} {
+		sendChat(t, ctx, addr, "other", "alice", []string{"bob"}, key, key)
+	}
 	sendChat(t, ctx, addr, "job", "alice", []string{"bob"}, "three", "k3")
 	cases := []struct {
 		re     string
@@ -109,7 +112,7 @@ func TestSendReRefusalsNameTheRule(t *testing.T) {
 	}{
 		{"0", bus.ReasonReRange},
 		{"-2", bus.ReasonReRange},
-		{"2", bus.ReasonReTarget},
+		{"3", bus.ReasonReTarget},
 		{"99", bus.ReasonReTarget},
 		{"4", bus.ReasonReTarget},
 	}

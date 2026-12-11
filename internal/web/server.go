@@ -27,6 +27,12 @@ const (
 	routeChats    = "/chats"
 	routeIcon     = "/favicon.svg"
 
+	// paramBefore is a seq on a transcript. paramBeforePosition is a position on Messages.
+	paramBefore         = "before"
+	paramBeforePosition = "before_position"
+
+	noticeBeforeRange = "before must be an integer greater than zero"
+
 	// DefaultListen is the loopback address of the page when the operator does not set one.
 	DefaultListen = "127.0.0.1:4728"
 )
@@ -167,6 +173,10 @@ func (s Server) logger() *slog.Logger {
 }
 
 func (s Server) handleMessages(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Has(paramBefore) {
+		s.refuseBound(w, page{Kind: kindMessages}, "the messages view does not take before")
+		return
+	}
 	res, err := s.list(r.Context())
 	if err != nil {
 		if r.Context().Err() != nil {
@@ -183,13 +193,13 @@ func (s Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	applyList(&p, res.Chats)
-	before, newest, ok := queryBefore(r.URL.Query())
+	beforePosition, newest, ok := queryBound(r.URL.Query(), paramBeforePosition)
 	if !ok {
-		p.Notice = bus.ReasonBeforeRange
+		p.Notice = bus.ReasonBeforePositionRange
 		s.render(w, p)
 		return
 	}
-	if err := s.fillMessages(r.Context(), &p, before, newest); err != nil {
+	if err := s.fillMessages(r.Context(), &p, beforePosition, newest); err != nil {
 		if r.Context().Err() != nil {
 			return
 		}
@@ -222,6 +232,10 @@ func (s Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	name := r.PathValue("name")
 	p := chatPage(name)
+	if q.Has(paramBeforePosition) {
+		s.refuseBound(w, p, "a transcript does not take before_position")
+		return
+	}
 	if err := s.fillStatus(r.Context(), &p); err != nil {
 		if r.Context().Err() != nil {
 			return
@@ -230,9 +244,9 @@ func (s Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		s.render(w, p)
 		return
 	}
-	before, newest, ok := queryBefore(q)
+	before, newest, ok := queryBound(q, paramBefore)
 	if !ok {
-		p.Notice = bus.ReasonBeforeRange
+		p.Notice = noticeBeforeRange
 		s.render(w, p)
 		return
 	}
@@ -313,6 +327,14 @@ func (s Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	renderSend(s, w, p)
 }
 
+// refuseBound answers p, a view asked with the other view's older-group bound, with reason. It calls no bus.
+func (s Server) refuseBound(w http.ResponseWriter, p page, reason string) {
+	s.logger().Info("call", "op", "page", "outcome", bus.OutcomeRefused, "reason", reason)
+	p.Notice = reason
+	p.HTTPStatus = http.StatusBadRequest
+	s.render(w, p)
+}
+
 // renderSend opens Send when the attempt did not store.
 func renderSend(s Server, w http.ResponseWriter, p page) {
 	if p.Send == nil || p.Send.Outcome != bus.OutcomeOK {
@@ -340,12 +362,12 @@ func fillPosted(p *page, r *http.Request) {
 // groupLimit is the size of one message group on either page. The next group is older.
 var groupLimit int64 = 50
 
-// queryBefore reads the older-group boundary. An absent value selects the newest group.
-func queryBefore(q url.Values) (before int64, newest, ok bool) {
-	if !q.Has("before") {
+// queryBound reads the older-group boundary in param. An absent value selects the newest group.
+func queryBound(q url.Values, param string) (bound int64, newest, ok bool) {
+	if !q.Has(param) {
 		return 0, true, true
 	}
-	n, err := strconv.ParseInt(q.Get("before"), 10, 64)
+	n, err := strconv.ParseInt(q.Get(param), 10, 64)
 	if err != nil || n <= 0 {
 		return 0, false, false
 	}
@@ -378,10 +400,10 @@ func (s Server) fillStatus(ctx context.Context, p *page) error {
 
 // fillMessages shows one group across every chat, newest message first.
 // A full group may have older messages below it, so it links the next group.
-func (s Server) fillMessages(ctx context.Context, p *page, before int64, newest bool) error {
+func (s Server) fillMessages(ctx context.Context, p *page, beforePosition int64, newest bool) error {
 	req := client.MessagesRequest{Limit: groupLimit}
 	if !newest {
-		req.Before = &before
+		req.BeforePosition = &beforePosition
 	}
 	start := time.Now()
 	res, err := client.Do(ctx, s.BusAddress, "messages", s.Token, req)
@@ -400,7 +422,7 @@ func (s Server) fillMessages(ctx context.Context, p *page, before int64, newest 
 	}
 	if int64(len(msgs)) == groupLimit {
 		view.Full = true
-		view.NextPage = olderHref(routeMessages, msgs[len(msgs)-1].Seq)
+		view.NextPage = olderHref(routeMessages, paramBeforePosition, msgs[len(msgs)-1].Position)
 	}
 	return nil
 }
@@ -470,7 +492,7 @@ func transcriptGroup(name string, window []client.Message, more bool) *messageGr
 	}
 	if more && len(window) > 0 {
 		view.Full = true
-		view.NextPage = olderHref(chatHref(name), window[0].Seq)
+		view.NextPage = olderHref(chatHref(name), paramBefore, window[0].Seq)
 	}
 	return view
 }
@@ -541,12 +563,12 @@ func chatHref(name string) string {
 	return chatPath(name)
 }
 
-// olderHref is the group below before on the page at href. An empty href has no link.
-func olderHref(href string, before int64) string {
+// olderHref is the group below bound on the page at href. An empty href has no link.
+func olderHref(href, param string, bound int64) string {
 	if href == "" {
 		return ""
 	}
-	return href + "?before=" + strconv.FormatInt(before, 10)
+	return href + "?" + param + "=" + strconv.FormatInt(bound, 10)
 }
 
 // wrongHost reports a request whose host is not this page.

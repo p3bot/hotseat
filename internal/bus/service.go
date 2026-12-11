@@ -196,18 +196,18 @@ func (s *Service) Send(ctx context.Context, in SendInput) (Result, error) {
 }
 
 // Messages returns the newest limit messages across every chat.
-// A non-nil before keeps only messages whose seq is less than it, and a
-// before less than one is refused.
-func (s *Service) Messages(ctx context.Context, limit int, before *int64) (Result, error) {
+// A non-nil beforePosition keeps only messages whose position is less than it,
+// and one less than 1 is refused.
+func (s *Service) Messages(ctx context.Context, limit int, beforePosition *int64) (Result, error) {
 	if limit < 1 {
 		return refused(ReasonLimitRange), nil
 	}
 	var bound int64
-	if before != nil {
-		if *before < 1 {
-			return refused(ReasonBeforeRange), nil
+	if beforePosition != nil {
+		if *beforePosition < 1 {
+			return refused(ReasonBeforePositionRange), nil
 		}
-		bound = *before
+		bound = *beforePosition
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

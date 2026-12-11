@@ -42,6 +42,8 @@ func TestReplyThatIsNotAnEarlierMessageOfTheChatIsRefused(t *testing.T) {
 	create(t, base, "job")
 	create(t, base, "other")
 	first := mustPost(t, base, PathSend, sendBody("job", "alice", "1", nil))
+	mustPost(t, base, PathSend, sendBody("other", "alice", "0a", nil))
+	mustPost(t, base, PathSend, sendBody("other", "alice", "0b", nil))
 	other := mustPost(t, base, PathSend, sendBody("other", "alice", "2", nil))
 	if first.Message == nil || other.Message == nil {
 		t.Fatalf("seed %+v %+v", first, other)
@@ -50,9 +52,9 @@ func TestReplyThatIsNotAnEarlierMessageOfTheChatIsRefused(t *testing.T) {
 		name string
 		re   int64
 	}{
-		{"message of another chat", other.Message.Seq},
+		{"seq only another chat has", other.Message.Seq},
 		{"seq that does not exist", 99},
-		{"own seq", other.Message.Seq + 1},
+		{"own seq", first.Message.Seq + 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -124,8 +126,10 @@ func TestEveryMessageObjectHasRe(t *testing.T) {
 	assertRe(t, "read", raw, "messages", both)
 	_, raw = mustRaw(t, base, PathWait, map[string]any{"chat": "job", "cursor": 1})
 	assertRe(t, "wait", raw, "messages", []any{float64(1)})
-	_, raw = mustRaw(t, base, PathWatch, map[string]any{"cursor": 0, "limit": 10})
-	assertRe(t, "watch", raw, "messages", both)
+	_, raw = mustRaw(t, base, PathWatch, map[string]any{"position": 0, "limit": 10})
+	assertRe(t, "watch every chat", raw, "messages", both)
+	_, raw = mustRaw(t, base, PathWatch, map[string]any{"chat": "job", "cursor": 0, "limit": 10})
+	assertRe(t, "watch one chat", raw, "messages", both)
 	_, raw = mustRaw(t, base, PathMessages, map[string]any{"limit": 10})
 	assertRe(t, "messages", raw, "messages", []any{float64(1), nil})
 }

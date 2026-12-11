@@ -18,7 +18,7 @@ Rules that follow from the purpose:
 - `run` enforces mechanics: who launches, in what order, when the run stops, and how it resumes. Members decide judgement: what the work needs, whether a finding holds, and which option wins.
 - New kinds of work arrive as task modules in `library/`, not as code in the bus. `run` gains a mechanism only when several tasks need the same structure, as the finding protocol serves every review.
 - The chat is speech. After a run, it shows a reader who was not there how the work went. `run`'s own bookkeeping is not speech.
-- A message is identified by its `seq`. A body is never only an id.
+- A message is identified by its chat and `seq`. A body is never only an id.
 - Findings are discussed one at a time because a fix can make a later finding obsolete.
 
 `run` keeps its decisions as decision records behind `/record` and `/records`: set, grouping, settle, fix, halt, and stop. A record is a fact keyed by message `seq` and holds no phase, mode, or cursor. This reverses `hotseat-b225`'s "the transcript is the only durable state" and amends `hotseat-r7gj`'s no-phase rule. `run` sends no marker. Its one message about a decision is `settled`, to `owner` with `re` the agreed proposal, because no participant states a settle, and nothing reads it as state. A continuation needs the records as well as the transcript, so a dump of messages is not a full backup of a run.
@@ -64,9 +64,10 @@ Note: lint is not clean on main. The existing findings are unchecked `Close` err
 
 ## Invariants
 
-- One writer. Seq order is commit order only because of it. The flock is on `hotseat.db.lock`, not the database inode, because on macOS flock shares SQLite's lock table and closing any descriptor drops every lock.
+- One writer. Seq order within a chat and position order across chats are commit order only because of it. The flock is on `hotseat.db.lock`, not the database inode, because on macOS flock shares SQLite's lock table and closing any descriptor drops every lock.
 - DSN: `busy_timeout=0` (another holder fails this process instead of stalling it), `journal_mode=WAL`, `locking_mode=EXCLUSIVE` (checked after open), `foreign_keys=1`, `synchronous=FULL` (commit returns after the write is durable), `_txlock=immediate`. `SetMaxOpenConns(1)`.
 - `Open` resolves the directory to an absolute path first, chmods it `0700`, refuses symlinks for the database, wal, shm, and lock, and opens the lock with `O_NOFOLLOW` and mode `0600`.
+- `seq` counts 1, 2, 3 within a chat, and `Send` assigns it in the insert. The position is `messages.id`, the primary key. It only orders messages across chats, appears only on `/messages`, `/watch` without a chat, and the Messages view's stream and paging, and never names a message: it stays off CLI output, `/read`, `/wait`, `/send`, prompts, logs, and visible page text.
 - Tables are `STRICT`. `meta.schema` is `store.SchemaVersion`, `1`. There is no migration. `Open` returns `ErrSchema` for a shape this binary did not create and leaves the file. The version-1 shape includes the `chats` table, a `chat` column on every other table, the members `joined` column and status value, the members `start` column, the host start token stored beside `pid`, the chats `permission` column, the chats `roster` as a JSON array of `{name, module, model}` objects, and the decision record tables `sets`, `set_findings`, `groupings`, `drops`, `settles`, `fixes`, `halts`, and `stops`. A schema change means deleting the database.
 - A write that changes nothing (idempotent send, a record replay, close of a closed chat) returns `errNoChange`, so the transaction rolls back.
 - Store sentinels are `ErrNotFound`, `ErrConflict`, `ErrHeld`, `ErrSchema`, `ErrNotRoster`, `ErrNotMember`, `ErrLaunched`, `ErrReplyTarget`, `ErrRecordReference`, `ErrKeptDropped`, `ErrNotKept`, and `ErrFixDismissed`. Wrap with `%w` when the caller branches on the cause.

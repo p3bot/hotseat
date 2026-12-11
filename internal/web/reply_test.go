@@ -31,7 +31,7 @@ func historyFixture(name, next string, seqs ...int64) page {
 }
 
 func TestMessageFootLinksReToTheGroupThatHoldsIt(t *testing.T) {
-	const link = `<a class="re" href="/chats/beta?before=4#msg-3">re 3</a>`
+	const link = `<a class="re" href="/chats/beta?before=4#msg-beta-3">re 3</a>`
 	cases := []struct {
 		name string
 		item messageItem
@@ -83,7 +83,7 @@ func TestTranscriptServedWithBeforeIsAHistoryViewLinkingTheNewestGroup(t *testin
 	if res.Outcome != bus.OutcomeOK {
 		t.Fatalf("reply %+v", res)
 	}
-	href := "/chats/a?before=" + strconv.FormatInt(first+1, 10) + "#msg-" + strconv.FormatInt(first, 10)
+	href := "/chats/a?before=" + strconv.FormatInt(first+1, 10) + "#msg-a-" + strconv.FormatInt(first, 10)
 
 	for _, path := range []string{"/", "/chats/a"} {
 		status, body, _ := doPage(t, mustGet(t, page.URL+path))
@@ -108,7 +108,7 @@ func TestTranscriptServedWithBeforeIsAHistoryViewLinkingTheNewestGroup(t *testin
 		t.Fatalf("history has no transcript list\n%s", body)
 	}
 	list := body[at:]
-	top := `<li class="message" id="msg-` + strconv.FormatInt(first, 10) + `"`
+	top := `<li class="message" id="msg-a-` + strconv.FormatInt(first, 10) + `"`
 	if !strings.HasPrefix(strings.TrimPrefix(list, "<ol id=\"transcript\">\n"), top) {
 		t.Fatalf("referenced message is not the top of the group\n%s", list)
 	}

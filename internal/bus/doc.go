@@ -32,10 +32,10 @@
 //	POST /send     {"chat","from","to","body","txid","kind","re"?,"holder"?}
 //	POST /read     {"chat","cursor","limit","name"?,"kinds"?}
 //	POST /wait     {"chat","cursor","name"?,"deadline"?,"kinds"?}
-//	POST /watch    {"cursor"?,"chat"?,"rev"?,"limit"?,"deadline"?}
+//	POST /watch    {"cursor"?,"position"?,"chat"?,"rev"?,"limit"?,"deadline"?}
 //	POST /close    {"chat"}
 //	POST /list     {}
-//	POST /messages {"limit","before"?}
+//	POST /messages {"limit","before_position"?}
 //	POST /join     {"chat","name"}
 //	POST /member   {"chat","name","status"?,"pid"?,"start"?,"holder"?}
 //	POST /session  {"chat","name"?,"session"?,"holder"?}
@@ -66,28 +66,33 @@
 // "0s" does the same. A stored match still returns ok. A retry sends the
 // same end time, so time already spent stays spent.
 //
-// seq is assigned at commit. It increases across the whole store and within
-// each chat, with gaps. A cursor is a seq the caller has seen.
-// cursor 0 means the caller has seen no message. The bus does not store it.
+// seq is assigned at commit. It counts 1, 2, 3 within a chat, in commit
+// order, and a message is named by its chat and seq. position is a message's
+// place in commit order across every chat. It names no message and appears
+// only on /messages and a /watch without a chat. A cursor is a seq the caller
+// has seen in one chat. cursor 0 means the caller has seen no message. The
+// bus does not store it.
 // limit is the maximum number of messages read returns, from 1 to
 // MaxReadLimit. Wait has no limit. read returns more: true when a further
 // message after a full page passes the same name and kinds filter, which is
 // not returned, and false when the read reached the end of the chat.
 // /messages takes a positive limit with no upper bound, because the
 // MaxReadLimit cap guards read only, and returns that many newest messages
-// across every chat, highest seq first. Each message includes
-// chat. With before, only messages whose seq is less than before
-// are returned, so the lowest seq of one result is the next before. A
-// before less than 1 is refused.
+// across every chat, highest position first. Each message includes
+// chat and position. With before_position, only messages whose position is
+// less than it are returned, so the lowest position of one result is the next
+// before_position. A before_position less than 1 is refused.
 //
-// /watch returns messages with seq greater than cursor, oldest first, in
-// chat or every chat, at most limit, each with
-// chat. limit is required with cursor and is a positive integer with no
+// /watch with chat returns that chat's messages with seq greater than cursor.
+// Without chat it returns every chat's messages with position greater than
+// position, each with position. Both are oldest first, at most limit, each
+// with chat. A cursor without chat and a position with chat are refused.
+// limit is required with cursor or position and is a positive integer with no
 // upper bound. A chat name with no
 // chat matches no message and is not refused. more is true when
 // further matching messages follow the last one returned. rev is the current
-// change counter. Omit cursor and the watch returns no messages. A watch
-// returns at once when a matching message exists, when rev is omitted, or
+// change counter. Omit cursor and position and the watch returns no messages.
+// A watch returns at once when a matching message exists, when rev is omitted, or
 // when rev differs from the counter. Otherwise it blocks until one of those
 // holds, the deadline passes, the connection drops, or the process stops.
 //
@@ -100,7 +105,7 @@
 // change nothing and wake no watch.
 //
 // /list returns every chat. The one whose newest message has the
-// highest seq is first. Chats with no message follow, by name.
+// highest position is first. Chats with no message follow, by name.
 //
 // An ok create returns the chat and its binding. Omitted binding
 // fields are stored empty. prompts and roster keep the caller's order. The

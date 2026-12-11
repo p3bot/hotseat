@@ -113,7 +113,10 @@ type Result struct {
 }
 
 // Message is one transcript entry as the bus returned it.
+// Seq counts from 1 within the chat.
 // Chat is set by the messages and watch operations and omitted on the others.
+// Position is set by messages and by a watch without a chat, and zero otherwise.
+// It orders messages across chats and names none.
 // Re is the seq this message responds to, and nil when the bus sent null.
 type Message struct {
 	Seq  int64    `json:"seq"`
@@ -125,6 +128,8 @@ type Message struct {
 	Kind string   `json:"kind"`
 	Re   *int64   `json:"re"`
 	Chat string   `json:"chat,omitempty"`
+	// Position is the message's place in commit order across every chat.
+	Position int64 `json:"position,omitempty"`
 }
 
 // Chat is a name, its status, and its binding.
@@ -410,20 +415,22 @@ type WaitRequest struct {
 }
 
 // WatchRequest is the watch body. An empty Chat watches every
-// chat. A nil Cursor watches rev only. A nil Rev, Limit, or
+// chat. Cursor is a seq and goes with Chat. Position goes without Chat.
+// With both nil the watch is on rev only. A nil Rev, Limit, or
 // Deadline omits that field.
 type WatchRequest struct {
 	Chat     string  `json:"chat,omitempty"`
 	Cursor   *int64  `json:"cursor,omitempty"`
+	Position *int64  `json:"position,omitempty"`
 	Rev      *uint64 `json:"rev,omitempty"`
 	Limit    *int64  `json:"limit,omitempty"`
 	Deadline *string `json:"deadline,omitempty"`
 }
 
-// MessagesRequest is the messages body. A nil Before omits the field.
+// MessagesRequest is the messages body. A nil BeforePosition omits the field.
 type MessagesRequest struct {
-	Limit  int64  `json:"limit"`
-	Before *int64 `json:"before,omitempty"`
+	Limit          int64  `json:"limit"`
+	BeforePosition *int64 `json:"before_position,omitempty"`
 }
 
 // JoinRequest is the join body.

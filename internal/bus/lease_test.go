@@ -224,7 +224,7 @@ func TestLeaseWorksOnAClosedChatAndLeavesRevAndWakesNoWatch(t *testing.T) {
 	create(t, base, "job")
 	mustPost(t, base, PathClose, map[string]any{"chat": "job"})
 	rev := currentRev(t, base)
-	got := watchAsync(t, base, map[string]any{"cursor": 0, "limit": 10, "rev": rev, "deadline": "1s"})
+	got := watchAsync(t, base, map[string]any{"chat": "job", "cursor": 0, "limit": 10, "rev": rev, "deadline": "1s"})
 	awaitBlock(t, blocked)
 	for _, op := range []string{LeaseAcquire, LeaseRenew, LeaseGet, LeaseRelease} {
 		if res := leaseCall(t, base, "job", op, testHolder); res.Outcome != OutcomeOK {

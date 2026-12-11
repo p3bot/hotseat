@@ -87,6 +87,10 @@ func TestHealthFail(t *testing.T) {
 	}
 
 	closed, closedDir, live, _ := startServer(t, Options{})
+	// An answer proves Serve has finished its startup read of the store.
+	if code, body := getHealth(t, closed, ""); code != http.StatusOK {
+		t.Fatalf("open %d %q", code, body)
+	}
 	if err := live.Close(); err != nil {
 		t.Fatal(err)
 	}

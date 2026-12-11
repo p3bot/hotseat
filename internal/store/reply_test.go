@@ -61,15 +61,19 @@ func TestSendReplyNamesAnEarlierMessageOfTheChat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	after, _, err := st.After(ctx, "", 0, 10)
+	after, _, err := st.AfterPosition(ctx, 0, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[int64]*int64{first.Seq: nil, reply.Seq: seqPtr(first.Seq), 2: nil}
+	// Only the reply responds to anything, and the other chat has the same seq as its target.
 	for _, read := range [][]Message{msgs, newest, after} {
 		for _, m := range read {
-			if !sameRe(m.Re, want[m.Seq]) {
-				t.Fatalf("seq %d re = %s, want %s", m.Seq, reText(m.Re), reText(want[m.Seq]))
+			var want *int64
+			if m.TxID == "3" {
+				want = seqPtr(first.Seq)
+			}
+			if !sameRe(m.Re, want) {
+				t.Fatalf("txid %s re = %s, want %s", m.TxID, reText(m.Re), reText(want))
 			}
 		}
 	}
@@ -80,11 +84,11 @@ func TestSendRefusesReplyThatIsNotAnEarlierMessageOfTheChat(t *testing.T) {
 		name string
 		re   func(job, other Message) int64
 	}{
-		{"message of another chat", func(_, other Message) int64 { return other.Seq }},
+		{"seq only another chat has", func(_, other Message) int64 { return other.Seq }},
+		// The foreign key alone accepts this: SQLite checks it after the row exists.
+		{"own seq", func(job, _ Message) int64 { return job.Seq + 1 }},
 		{"seq that does not exist", func(_, _ Message) int64 { return 99 }},
 		{"zero", func(_, _ Message) int64 { return 0 }},
-		// The foreign key alone accepts this: SQLite checks it after the row exists.
-		{"own seq", func(_, other Message) int64 { return other.Seq + 1 }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -96,6 +100,9 @@ func TestSendRefusesReplyThatIsNotAnEarlierMessageOfTheChat(t *testing.T) {
 				}
 			}
 			job := sendRe(t, st, "job", "1", nil)
+			// other reaches seq 3, past job's one message and its next.
+			sendRe(t, st, "other", "0a", nil)
+			sendRe(t, st, "other", "0b", nil)
 			other := sendRe(t, st, "other", "2", nil)
 			re := tc.re(job, other)
 			_, _, _, err := st.Send(ctx, Send{
@@ -170,7 +177,8 @@ const previousMessages = `CREATE TABLE messages (
 ) STRICT`
 
 const replyMessagesHead = `CREATE TABLE messages (
-  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  seq INTEGER NOT NULL,
   chat TEXT NOT NULL REFERENCES chats(name),
   time TEXT NOT NULL,
   sender TEXT NOT NULL,
@@ -197,8 +205,8 @@ func writeVersion1(t *testing.T, messages ...string) string {
 	}
 	stmts = append(stmts, messages...)
 	stmts = append(stmts,
-		`INSERT INTO messages (chat, time, sender, recipients, body, txid, kind)
-			VALUES ('job', 't', 'alice', '[]', 'keep', 'k', 'say')`,
+		`INSERT INTO messages (seq, chat, time, sender, recipients, body, txid, kind)
+			VALUES (1, 'job', 't', 'alice', '[]', 'keep', 'k', 'say')`,
 		schemaStmt(t, "members"),
 	)
 	stmts = append(stmts, recordStmts(t)...)
@@ -241,6 +249,10 @@ func TestOpenRejectsVersion1WithoutReOrBothMessageKeys(t *testing.T) {
 		name     string
 		messages []string
 	}{
+		{"store-wide seq as the primary key", []string{
+			strings.Replace(replyMessagesHead, "id INTEGER PRIMARY KEY AUTOINCREMENT,\n  seq INTEGER NOT NULL,", "seq INTEGER PRIMARY KEY AUTOINCREMENT,", 1) +
+				`, UNIQUE (chat, seq), UNIQUE (chat, seq, kind), FOREIGN KEY (chat, re) REFERENCES messages (chat, seq)) STRICT`,
+		}},
 		{"previous binary", []string{
 			previousMessages,
 			`CREATE INDEX messages_chat_seq ON messages (chat, seq)`,

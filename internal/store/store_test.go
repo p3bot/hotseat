@@ -22,7 +22,7 @@ import (
 	"testing"
 )
 
-func TestNewestOrdersBySeqNotTime(t *testing.T) {
+func TestNewestOrdersByPositionNotTime(t *testing.T) {
 	st := openStore(t)
 	ctx := context.Background()
 	for _, name := range []string{"alpha", "beta"} {
@@ -49,17 +49,17 @@ func TestNewestOrdersBySeqNotTime(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	want := []struct {
-		chat, body string
-		seq        int64
-	}{{"beta", "third", 3}, {"alpha", "second", 2}, {"beta", "first", 1}}
+		chat, body    string
+		seq, position int64
+	}{{"beta", "third", 2, 3}, {"alpha", "second", 1, 2}, {"beta", "first", 1, 1}}
 	for i, w := range want {
-		if got[i].Chat != w.chat || got[i].Body != w.body || got[i].Seq != w.seq {
+		if got[i].Chat != w.chat || got[i].Body != w.body || got[i].Seq != w.seq || got[i].Position != w.position {
 			t.Fatalf("newest[%d] = %+v, want %+v", i, got[i], w)
 		}
 	}
 }
 
-func TestSeqIncreasesAcrossChats(t *testing.T) {
+func TestSeqCountsFromOneWithinEachChat(t *testing.T) {
 	st := openStore(t)
 	ctx := context.Background()
 	for _, name := range []string{"a", "b"} {
@@ -71,11 +71,11 @@ func TestSeqIncreasesAcrossChats(t *testing.T) {
 		m, _, _, err := st.Send(ctx, Send{
 			Chat: chat, From: "alice", Body: fmt.Sprintf("m%d", i), TxID: fmt.Sprintf("k%d", i), Kind: "say", Time: "t",
 		})
-		if err != nil || m.Seq != int64(i+1) {
+		if err != nil || m.Seq != int64(i/2+1) || m.Position != 0 {
 			t.Fatalf("send %d to %s = %+v err=%v", i, chat, m, err)
 		}
 	}
-	for chat, want := range map[string][]int64{"a": {1, 3}, "b": {2, 4}} {
+	for chat, want := range map[string][]int64{"a": {1, 2}, "b": {1, 2}} {
 		_, msgs, err := st.Transcript(ctx, chat, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -352,7 +352,7 @@ func TestSendRestartAndRetry(t *testing.T) {
 		Chat: "other", From: "alice", To: []string{"bob"},
 		Body: "o", TxID: "k", Time: "2026-10-03T07:00:01Z",
 	})
-	if err != nil || other.Seq != 2 {
+	if err != nil || other.Seq != 1 {
 		t.Fatalf("other chat seq = %+v err=%v", other, err)
 	}
 	again, _, already, err := st.Send(ctx, Send{
@@ -382,7 +382,7 @@ func TestSendRestartAndRetry(t *testing.T) {
 		Chat: "job", From: "alice", To: []string{"bob"},
 		Body: "new", TxID: "new", Time: "later",
 	})
-	if err != nil || already || late.Seq != 3 || lateChat.Status != StatusClosed || late.Body != "new" {
+	if err != nil || already || late.Seq != 2 || lateChat.Status != StatusClosed || late.Body != "new" {
 		t.Fatalf("send after close = %+v status=%s already=%v err=%v", late, lateChat.Status, already, err)
 	}
 	closedChat, already, err = st.Create(ctx, "job", Binding{})
@@ -518,7 +518,7 @@ func TestNewDatabaseSchema(t *testing.T) {
 	if version != SchemaVersion || !containsCol(cols, "txid") || !containsCol(cols, "kind") {
 		t.Fatalf("version=%s cols=%v", version, cols)
 	}
-	if !strings.Contains(tableSQL, "UNIQUE (chat, sender, txid)") || !strings.Contains(tableSQL, "seq INTEGER PRIMARY KEY AUTOINCREMENT") {
+	if !strings.Contains(tableSQL, "UNIQUE (chat, sender, txid)") || !strings.Contains(tableSQL, "id INTEGER PRIMARY KEY AUTOINCREMENT") || !strings.Contains(tableSQL, "seq INTEGER NOT NULL") {
 		t.Fatalf("sql=%s", tableSQL)
 	}
 	db, err := sql.Open("sqlite", filepath.Join(dir, FileName))
@@ -943,7 +943,7 @@ func openStore(t *testing.T) *Store {
 	return st
 }
 
-func TestNewestBeforeReturnsTheNewestBelowThatSeq(t *testing.T) {
+func TestNewestBeforeReturnsTheNewestBelowThatPosition(t *testing.T) {
 	st := openStore(t)
 	ctx := context.Background()
 	for _, name := range []string{"alpha", "beta"} {
@@ -970,7 +970,7 @@ func TestNewestBeforeReturnsTheNewestBelowThatSeq(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := seqs(got); s != "alpha:3,beta:2" {
+	if s := seqs(got); s != "alpha:2,beta:1" {
 		t.Fatalf("before 4 = %s", s)
 	}
 	got, err = st.Newest(ctx, 10, 2)
@@ -991,7 +991,7 @@ func TestNewestBeforeReturnsTheNewestBelowThatSeq(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := seqs(got); s != "alpha:5,beta:4" {
+	if s := seqs(got); s != "alpha:3,beta:2" {
 		t.Fatalf("no bound = %s", s)
 	}
 	if _, err := st.Newest(ctx, 2, -1); err == nil {
@@ -999,7 +999,7 @@ func TestNewestBeforeReturnsTheNewestBelowThatSeq(t *testing.T) {
 	}
 }
 
-func TestListOrdersByNewestMessageSeq(t *testing.T) {
+func TestListOrdersByNewestMessagePosition(t *testing.T) {
 	st := openStore(t)
 	ctx := context.Background()
 	for _, name := range []string{"quiet", "alpha", "beta", "idle"} {
@@ -1071,7 +1071,7 @@ func TestOpenRejectsVersion1WithCompositeMessageKey(t *testing.T) {
 	}
 }
 
-func TestAfterReadsStoreWideOrOneChatOldestFirst(t *testing.T) {
+func TestAfterReadsEveryChatByPositionAndOneChatBySeq(t *testing.T) {
 	st := openStore(t)
 	ctx := context.Background()
 	for _, name := range []string{"alpha", "beta"} {
@@ -1087,19 +1087,22 @@ func TestAfterReadsStoreWideOrOneChatOldestFirst(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	all, more, err := st.After(ctx, "", 1, 10)
+	all, more, err := st.AfterPosition(ctx, 1, 10)
 	if err != nil || more {
-		t.Fatalf("store-wide more=%v err=%v", more, err)
+		t.Fatalf("every chat more=%v err=%v", more, err)
 	}
-	if len(all) != 3 || all[0].Seq != 2 || all[0].Chat != "beta" || all[2].Seq != 4 {
-		t.Fatalf("store-wide = %+v", all)
+	if len(all) != 3 || all[0].Position != 2 || all[0].Chat != "beta" || all[0].Seq != 1 || all[2].Position != 4 || all[2].Seq != 2 {
+		t.Fatalf("every chat = %+v", all)
 	}
 	one, more, err := st.After(ctx, "alpha", 0, 10)
 	if err != nil || more {
 		t.Fatalf("alpha more=%v err=%v", more, err)
 	}
-	if len(one) != 2 || one[0].Seq != 1 || one[1].Seq != 3 || one[1].Chat != "alpha" {
+	if len(one) != 2 || one[0].Seq != 1 || one[1].Seq != 2 || one[1].Chat != "alpha" || one[1].Position != 0 {
 		t.Fatalf("alpha = %+v", one)
+	}
+	if _, _, err := st.After(ctx, "", 0, 10); err == nil {
+		t.Fatal("a seq bound without a chat was accepted")
 	}
 }
 
@@ -1124,7 +1127,7 @@ func TestAfterReportsMorePastTheLimit(t *testing.T) {
 	if err != nil || more || len(got) != 3 {
 		t.Fatalf("limit 3 = %+v more=%v err=%v", got, more, err)
 	}
-	got, more, err = st.After(ctx, "", 0, math.MaxInt)
+	got, more, err = st.AfterPosition(ctx, 0, math.MaxInt)
 	if err != nil || more || len(got) != 3 {
 		t.Fatalf("max limit = %+v more=%v err=%v", got, more, err)
 	}
@@ -1206,5 +1209,30 @@ func TestOpenRefusesAChatsTableWithoutPermission(t *testing.T) {
 	}
 	if _, err := Open(dir); !errors.Is(err, ErrSchema) {
 		t.Fatalf("open = %v", err)
+	}
+}
+
+func TestIdempotentSendConsumesNoSeqOrPosition(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	for _, name := range []string{"job", "other"} {
+		if _, _, err := st.Create(ctx, name, Binding{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := sendRe(t, st, "job", "1", nil)
+	again, _, already, err := st.Send(ctx, Send{
+		Chat: "job", From: first.From, To: first.To,
+		Body: first.Body, TxID: first.TxID, Kind: first.Kind, Time: "later",
+	})
+	if err != nil || !already || again.Seq != first.Seq {
+		t.Fatalf("resend = %+v already=%v err=%v", again, already, err)
+	}
+	if next := sendRe(t, st, "job", "2", nil); next.Seq != first.Seq+1 {
+		t.Fatalf("next seq %d, want %d", next.Seq, first.Seq+1)
+	}
+	newest, err := st.Newest(ctx, 1, 0)
+	if err != nil || len(newest) != 1 || newest[0].Position != 2 {
+		t.Fatalf("newest = %+v err=%v", newest, err)
 	}
 }
