@@ -52,6 +52,13 @@ const (
 	ReasonKindBad              = "kind must be 1 to 64 characters from ASCII letters, digits, '.', '_', and '-'"
 	ReasonReRange              = "re must be an integer greater than zero"
 	ReasonReTarget             = "re must be the seq of an earlier message of the same chat"
+	ReasonAttributesShape      = "attributes must be an array of objects, each with only a string key and a string value"
+	ReasonAttributeCount       = "attributes must number at most 256"
+	ReasonAttributeKey         = "attribute key must be a lowercase ASCII letter, then lowercase letters, digits, or hyphens, at most 32 bytes"
+	ReasonAttributeValueEmpty  = "attribute value must not be empty"
+	ReasonAttributeValueUTF8   = "attribute value is not valid UTF-8"
+	ReasonAttributeValueSize   = "attribute value must be at most 256 bytes"
+	ReasonAttributeControl     = "attribute value must not contain a control character"
 	ReasonKindsShape           = "kinds must be an array of names"
 	ReasonKindsEmpty           = "kinds must not be empty"
 	ReasonKindsBadName         = "kinds contains a name that is not 1 to 64 characters from ASCII letters, digits, '.', '_', and '-'"
@@ -124,6 +131,14 @@ const MaxReadLimit = 1000
 
 // MaxNameLen is the length limit for a chat, a participant, a kind, a kinds entry, and a roster name.
 const MaxNameLen = 64
+
+// The attribute limits bound one send. ReasonAttributeCount, ReasonAttributeKey,
+// and ReasonAttributeValueSize state the numbers.
+const (
+	maxAttributes     = 256
+	maxAttributeKey   = 32
+	maxAttributeValue = 256
+)
 
 const valueAll = "all"
 

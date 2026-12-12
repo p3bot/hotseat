@@ -9,7 +9,9 @@ package bus
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/p3bot/hotseat/internal/store"
@@ -266,10 +268,75 @@ func validateSend(in SendInput, maxBody int) error {
 	if in.Re != nil && *in.Re < 1 {
 		return rule(ReasonReRange)
 	}
+	if err := validateAttributes(in.Attributes); err != nil {
+		return err
+	}
 	if in.Holder != nil && !validName(*in.Holder) {
 		return rule(ReasonHolderBad)
 	}
 	return nil
+}
+
+// parseAttributes reads an ordered array of {key, value} objects. An absent field is no attributes.
+// null, a non-array, and an element that is not exactly a string key and a string value are refused.
+func parseAttributes(raw json.RawMessage) ([]store.Attribute, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return []store.Attribute{}, nil
+	}
+	// A map rather than a struct: struct decoding would accept "Key" for "key".
+	var in []map[string]*string
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	if bytes.Equal(trimmed, []byte("null")) || dec.Decode(&in) != nil || dec.More() {
+		return nil, rule(ReasonAttributesShape)
+	}
+	out := make([]store.Attribute, len(in))
+	for i, a := range in {
+		key, value := a["key"], a["value"]
+		if len(a) != 2 || key == nil || value == nil {
+			return nil, rule(ReasonAttributesShape)
+		}
+		out[i] = store.Attribute{Key: *key, Value: *value}
+	}
+	return out, nil
+}
+
+// validateAttributes checks syntax only. The bus knows no key's meaning.
+func validateAttributes(attrs []store.Attribute) error {
+	if len(attrs) > maxAttributes {
+		return rule(ReasonAttributeCount)
+	}
+	for _, a := range attrs {
+		switch {
+		case !validAttributeKey(a.Key):
+			return rule(ReasonAttributeKey)
+		case a.Value == "":
+			return rule(ReasonAttributeValueEmpty)
+		case !utf8.ValidString(a.Value):
+			return rule(ReasonAttributeValueUTF8)
+		case len(a.Value) > maxAttributeValue:
+			return rule(ReasonAttributeValueSize)
+		case strings.ContainsFunc(a.Value, unicode.IsControl):
+			return rule(ReasonAttributeControl)
+		}
+	}
+	return nil
+}
+
+func validAttributeKey(s string) bool {
+	if len(s) < 1 || len(s) > maxAttributeKey {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z':
+		case i > 0 && (c >= '0' && c <= '9' || c == '-'):
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func validateBinding(b store.Binding) error {

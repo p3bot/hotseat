@@ -112,6 +112,12 @@ type Result struct {
 	Remaining      *int64      `json:"remaining,omitempty"`
 }
 
+// Attribute is one key and value sent beside a message body. The bus knows no key's meaning.
+type Attribute struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
 // Message is one transcript entry as the bus returned it.
 // Seq counts from 1 within the chat.
 // Chat is set by the messages and watch operations and omitted on the others.
@@ -127,7 +133,9 @@ type Message struct {
 	TxID string   `json:"txid"`
 	Kind string   `json:"kind"`
 	Re   *int64   `json:"re"`
-	Chat string   `json:"chat,omitempty"`
+	// Attributes keeps the sender's order and is empty when the message has none.
+	Attributes []Attribute `json:"attributes"`
+	Chat       string      `json:"chat,omitempty"`
 	// Position is the message's place in commit order across every chat.
 	Position int64 `json:"position,omitempty"`
 }
@@ -381,17 +389,19 @@ type CreateRequest struct {
 // SendRequest is the send body. To keeps the caller's order.
 // A nil To is sent as an empty array. Kind is required by the bus.
 // A nil Re omits the field. Any other value is sent, and the bus refuses one below 1.
+// Attributes keeps its order, and an empty list omits the field.
 // An empty Holder omits the field and the send is not fenced. Any other
 // holder must hold the chat lease.
 type SendRequest struct {
-	Chat   string   `json:"chat"`
-	From   string   `json:"from"`
-	To     []string `json:"to"`
-	Body   string   `json:"body"`
-	TxID   string   `json:"txid"`
-	Kind   string   `json:"kind"`
-	Re     *int64   `json:"re,omitempty"`
-	Holder string   `json:"holder,omitempty"`
+	Chat       string      `json:"chat"`
+	From       string      `json:"from"`
+	To         []string    `json:"to"`
+	Body       string      `json:"body"`
+	TxID       string      `json:"txid"`
+	Kind       string      `json:"kind"`
+	Re         *int64      `json:"re,omitempty"`
+	Attributes []Attribute `json:"attributes,omitempty"`
+	Holder     string      `json:"holder,omitempty"`
 }
 
 // ReadRequest is the read body. A nil Name omits the field.
@@ -503,7 +513,7 @@ var httpClient = &http.Client{
 // A dropped call is retried once with the same body and the same token.
 // A dropped launch whose retry is refused as already launched returns the stored row.
 // A failure to connect is not retried. Neither result is a timeout.
-// A send body or transaction id that is not valid UTF-8 is refused and not posted.
+// A send body, transaction id, kind, or attribute that is not valid UTF-8 is refused and not posted.
 func Do(ctx context.Context, address, op, token string, body any) (Result, error) {
 	if token != "" {
 		if err := bus.WriteToken(make(http.Header), token); err != nil {
@@ -511,15 +521,9 @@ func Do(ctx context.Context, address, op, token string, body any) (Result, error
 		}
 	}
 	if op == "send" {
-		// JSON replaces invalid UTF-8, so the bus would store a different message or a different transaction id.
 		if req, ok := body.(SendRequest); ok {
-			switch {
-			case !utf8.ValidString(req.Body):
-				return Result{Outcome: bus.OutcomeRefused, Reason: bus.ReasonBodyUTF8}, nil
-			case !utf8.ValidString(req.TxID):
-				return Result{Outcome: bus.OutcomeRefused, Reason: bus.ReasonKeyUTF8}, nil
-			case !utf8.ValidString(req.Kind):
-				return Result{Outcome: bus.OutcomeRefused, Reason: bus.ReasonKindBad}, nil
+			if reason := invalidText(req); reason != "" {
+				return Result{Outcome: bus.OutcomeRefused, Reason: reason}, nil
 			}
 		}
 	}
@@ -552,6 +556,28 @@ func Do(ctx context.Context, address, op, token string, body any) (Result, error
 		return failureFrom(address, err), nil
 	}
 	return failure(reasonDropped + ": " + address + ": " + causeText(err)), nil
+}
+
+// invalidText is the refusal for text in req that is not valid UTF-8, or "".
+// JSON replaces such bytes, so the bus would store a different message or a different transaction id.
+func invalidText(req SendRequest) string {
+	switch {
+	case !utf8.ValidString(req.Body):
+		return bus.ReasonBodyUTF8
+	case !utf8.ValidString(req.TxID):
+		return bus.ReasonKeyUTF8
+	case !utf8.ValidString(req.Kind):
+		return bus.ReasonKindBad
+	}
+	for _, a := range req.Attributes {
+		switch {
+		case !utf8.ValidString(a.Key):
+			return bus.ReasonAttributeKey
+		case !utf8.ValidString(a.Value):
+			return bus.ReasonAttributeValueUTF8
+		}
+	}
+	return ""
 }
 
 // committedLaunch returns the stored row when a retried launch is refused as already launched.

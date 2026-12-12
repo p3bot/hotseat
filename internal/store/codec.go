@@ -71,6 +71,42 @@ func nullSeq(p *int64) any {
 	return *p
 }
 
+// wireAttribute is one stored attribute.
+type wireAttribute struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+func marshalAttributes(attrs []Attribute) (string, error) {
+	out := make([]wireAttribute, len(attrs))
+	for i, a := range attrs {
+		out[i] = wireAttribute(a)
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+func unmarshalAttributes(raw string) ([]Attribute, error) {
+	var in []wireAttribute
+	if err := json.Unmarshal([]byte(raw), &in); err != nil {
+		return nil, err
+	}
+	out := make([]Attribute, len(in))
+	for i, a := range in {
+		out[i] = Attribute(a)
+	}
+	return out, nil
+}
+
+func copyAttributes(attrs []Attribute) []Attribute {
+	out := make([]Attribute, len(attrs))
+	copy(out, attrs)
+	return out
+}
+
 // wireRoster is one stored roster element.
 type wireRoster struct {
 	Name   string `json:"name"`

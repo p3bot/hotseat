@@ -8,8 +8,9 @@
 // One process holds hotseat.db.lock. Cursors and blocked waits are not stored.
 // A message is named by its chat and its seq, which counts from 1 within that
 // chat. Its position orders messages across chats and names none.
-// It carries kind and an optional re, the seq of an earlier message of
-// the same chat it responds to. A chat row holds the binding.
+// It carries kind, an optional re, the seq of an earlier message of the same
+// chat it responds to, and an ordered list of attributes whose keys the store
+// does not interpret. A chat row holds the binding.
 // A member row holds joining, status, pid, and session id for one roster name.
 //
 // Decision records are hotseat run's insert-only facts about messages: a set
@@ -34,6 +35,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -69,7 +71,7 @@ const (
 
 const chatColumns = `name, status, task, ticket, seat, directory, prompts, custom, roster, permission`
 
-const messageColumns = `seq, time, sender, recipients, body, txid, kind, re`
+const messageColumns = `seq, time, sender, recipients, body, txid, kind, re, attributes`
 
 var schemaStmts = []string{
 	`CREATE TABLE IF NOT EXISTS meta (
@@ -99,6 +101,7 @@ var schemaStmts = []string{
   txid TEXT NOT NULL,
   kind TEXT NOT NULL,
   re INTEGER CHECK (re < seq),
+  attributes TEXT NOT NULL,
   UNIQUE (chat, sender, txid),
   UNIQUE (chat, seq),
   UNIQUE (chat, seq, kind),
@@ -204,7 +207,7 @@ var (
 	// ErrHeld means another process already has the database.
 	ErrHeld = errors.New("database is held by another process")
 	// ErrSchema means this binary will not serve the file.
-	// The recorded version differs, or a version-1 file lacks kind, re, the binding columns, the member table,
+	// The recorded version differs, or a version-1 file lacks kind, re, attributes, the binding columns, the member table,
 	// any decision record table (sets, set_findings, groupings, drops, settles, fixes, halts, stops),
 	// or the unique keys (chat, seq) and (chat, seq, kind) on messages,
 	// or its messages primary key is not id alone.
@@ -270,7 +273,13 @@ type Chat struct {
 	Binding
 }
 
-// Message is one accepted send. To keeps the caller's order.
+// Attribute is one key and value a sender attaches to a message beside its body.
+type Attribute struct {
+	Key   string
+	Value string
+}
+
+// Message is one accepted send. To and Attributes keep the caller's order.
 // Seq is assigned at commit and counts 1, 2, 3 within the chat, in commit order.
 // Chat is set by Newest, After, and AfterPosition. Other reads leave it empty.
 // Position is the message's place in commit order across every chat. Only
@@ -287,6 +296,8 @@ type Message struct {
 	TxID     string
 	Kind     string
 	Re       *int64
+	// Attributes is empty rather than nil on every message the store returns.
+	Attributes []Attribute
 }
 
 // Send is a validated send to commit. A nil Re responds to nothing.
@@ -298,7 +309,9 @@ type Send struct {
 	TxID string
 	Kind string
 	Re   *int64
-	Time string
+	// Attributes keeps its order and may repeat a key.
+	Attributes []Attribute
+	Time       string
 }
 
 // Member is one roster row without its session id.
@@ -682,8 +695,8 @@ func (s *Store) List(ctx context.Context) ([]Chat, error) {
 }
 
 // Send commits one message, or returns the original when this sender
-// already stored this txid with the same kind, to, body, and re.
-// The same sender and txid with a different kind, to, body, or re returns ErrConflict.
+// already stored this txid with the same kind, to, body, re, and attributes.
+// The same sender and txid with a different kind, to, body, re, or attributes, order included, returns ErrConflict.
 // A re that is not the seq of an earlier message of the chat returns
 // ErrReplyTarget and writes nothing.
 // Another sender using that txid is a different attempt.
@@ -707,7 +720,7 @@ func (s *Store) Send(ctx context.Context, in Send) (Message, Chat, bool, error) 
 		}
 		if found {
 			if stored.From == in.From && stored.Kind == in.Kind && stored.Body == in.Body &&
-				sameTo(stored.To, in.To) && sameRe(stored.Re, in.Re) {
+				sameTo(stored.To, in.To) && sameRe(stored.Re, in.Re) && slices.Equal(stored.Attributes, in.Attributes) {
 				msg = stored
 				already = true
 				return errNoChange
@@ -719,17 +732,21 @@ func (s *Store) Send(ctx context.Context, in Send) (Message, Chat, bool, error) 
 		if err != nil {
 			return err
 		}
+		attrs, err := marshalAttributes(in.Attributes)
+		if err != nil {
+			return err
+		}
 		// The next seq and the position follow commit order only because the store has one writer.
 		var seq int64
 		err = tx.QueryRowContext(ctx, `
 			INSERT INTO messages (
-				seq, chat, time, sender, recipients, body, txid, kind, re
+				seq, chat, time, sender, recipients, body, txid, kind, re, attributes
 			) VALUES (
 				(SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE chat = ?),
-				?, ?, ?, ?, ?, ?, ?, ?
+				?, ?, ?, ?, ?, ?, ?, ?, ?
 			)
 			RETURNING seq`,
-			in.Chat, in.Chat, in.Time, in.From, rec, in.Body, in.TxID, in.Kind, nullSeq(in.Re)).Scan(&seq)
+			in.Chat, in.Chat, in.Time, in.From, rec, in.Body, in.TxID, in.Kind, nullSeq(in.Re), attrs).Scan(&seq)
 		if isBadReply(err) {
 			return ErrReplyTarget
 		}
@@ -737,14 +754,15 @@ func (s *Store) Send(ctx context.Context, in Send) (Message, Chat, bool, error) 
 			return err
 		}
 		msg = Message{
-			Seq:  seq,
-			Time: in.Time,
-			From: in.From,
-			To:   copyTo(in.To),
-			Body: in.Body,
-			TxID: in.TxID,
-			Kind: in.Kind,
-			Re:   copySeq(in.Re),
+			Seq:        seq,
+			Time:       in.Time,
+			From:       in.From,
+			To:         copyTo(in.To),
+			Body:       in.Body,
+			TxID:       in.TxID,
+			Kind:       in.Kind,
+			Re:         copySeq(in.Re),
+			Attributes: copyAttributes(in.Attributes),
 		}
 		return nil
 	})
@@ -952,7 +970,7 @@ func recordedSchema(ctx context.Context, tx *sql.Tx) (string, bool, error) {
 }
 
 func shapeMatches(ctx context.Context, tx *sql.Tx) (bool, error) {
-	for _, col := range []string{"kind", "re"} {
+	for _, col := range []string{"kind", "re", "attributes"} {
 		ok, err := columnExists(ctx, tx, "messages", col)
 		if err != nil || !ok {
 			return false, err
@@ -1086,23 +1104,30 @@ func scanPositioned(row rowScanner) (Message, error) {
 
 // scanMessage reads into m a row of messageColumns, led by the columns for lead.
 func scanMessage(row rowScanner, m *Message, lead ...any) error {
-	var rec string
+	var rec, attrs string
 	var re sql.NullInt64
-	if err := row.Scan(append(lead, &m.Seq, &m.Time, &m.From, &rec, &m.Body, &m.TxID, &m.Kind, &re)...); err != nil {
+	if err := row.Scan(append(lead, &m.Seq, &m.Time, &m.From, &rec, &m.Body, &m.TxID, &m.Kind, &re, &attrs)...); err != nil {
 		return err
 	}
-	to, err := unmarshalTo(rec)
-	if err != nil {
-		if m.Chat != "" {
-			return fmt.Errorf("message %s/%d recipients: %w", m.Chat, m.Seq, err)
-		}
-		return fmt.Errorf("message %d recipients: %w", m.Seq, err)
+	var err error
+	if m.To, err = unmarshalTo(rec); err != nil {
+		return fmt.Errorf("message %s recipients: %w", messageName(m), err)
 	}
-	m.To = to
+	if m.Attributes, err = unmarshalAttributes(attrs); err != nil {
+		return fmt.Errorf("message %s attributes: %w", messageName(m), err)
+	}
 	if re.Valid {
 		m.Re = &re.Int64
 	}
 	return nil
+}
+
+// messageName is chat/seq, or seq alone for a read that leaves the chat empty.
+func messageName(m *Message) string {
+	if m.Chat == "" {
+		return strconv.FormatInt(m.Seq, 10)
+	}
+	return fmt.Sprintf("%s/%d", m.Chat, m.Seq)
 }
 
 // queryRows scans every row of query with scan, then closes the rows. The result is empty rather than nil.

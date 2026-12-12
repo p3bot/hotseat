@@ -34,6 +34,7 @@ type SendInput struct {
 	TxID        string
 	Kind        string
 	Re          *int64
+	Attributes  []store.Attribute
 	// Holder, when set, fences the send to the chat lease.
 	Holder *string
 }
@@ -167,14 +168,15 @@ func (s *Service) Send(ctx context.Context, in SendInput) (Result, error) {
 		}
 	}
 	msg, chat, already, err := s.store.Send(ctx, store.Send{
-		Chat: in.Chat,
-		From: in.From,
-		To:   append([]string{}, in.To...),
-		Body: in.Body,
-		TxID: in.TxID,
-		Kind: in.Kind,
-		Re:   in.Re,
-		Time: s.clock().UTC().Format(time.RFC3339Nano),
+		Chat:       in.Chat,
+		From:       in.From,
+		To:         append([]string{}, in.To...),
+		Body:       in.Body,
+		TxID:       in.TxID,
+		Kind:       in.Kind,
+		Re:         in.Re,
+		Attributes: in.Attributes,
+		Time:       s.clock().UTC().Format(time.RFC3339Nano),
 	})
 	if err != nil {
 		return s.fail(err, "send")

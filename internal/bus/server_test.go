@@ -1005,7 +1005,7 @@ func TestRefusedEdges(t *testing.T) {
 func TestOversizedRequestIsRefused(t *testing.T) {
 	base, _, _, _ := startServer(t, Options{MaxBody: 32})
 	create(t, base, "job")
-	raw := append([]byte(`{"chat":"job","from":"alice","to":[],"body":"ok","txid":"k","pad":"`), bytes.Repeat([]byte("x"), 80_000)...)
+	raw := append([]byte(`{"chat":"job","from":"alice","to":[],"body":"ok","txid":"k","pad":"`), bytes.Repeat([]byte("x"), int(requestLimit(32)))...)
 	raw = append(raw, '"', '}')
 	res := mustPost(t, base, PathSend, raw)
 	if res.Outcome != OutcomeRefused || res.Reason != ReasonRequestSize {

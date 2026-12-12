@@ -174,6 +174,9 @@ func (lw *lineWriter) message(msg client.Message) {
 	if msg.Re != nil {
 		lw.integer("re", *msg.Re)
 	}
+	for _, a := range msg.Attributes {
+		lw.plain("attr", a.Key+"="+a.Value)
+	}
 	for _, name := range msg.To {
 		lw.plain("to", name)
 	}

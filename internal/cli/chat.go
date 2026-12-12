@@ -97,18 +97,27 @@ its chat when it stops on done.`, `  hotseat chat close job`, chatArgs("name"), 
 
 func newSendCmd() *cobra.Command {
 	var from, body, key, kind, bodyFile string
-	var to []string
+	var to, attr []string
 	var re int64
 	cmd := newChatVerb("send <name>", "Send a message to a chat", `Send one message. The body is --body, or --body-file, where - reads stdin.
 
 --txid makes a retry safe: a send whose txid is already stored in the chat
 prints already_stored and stores nothing. Without --txid, send mints a random
 id and writes it to stderr, so a retry without --txid can store the message
-twice.`, `  hotseat chat send job --from alice --kind say --to bob --body hello
+twice.
+
+--attr is split at the first = and repeats, up to 256. A key is a lowercase
+letter, then lowercase letters, digits, or hyphens, at most 32 bytes. A value
+is 1 to 256 bytes of UTF-8, no control characters. Order is kept, keys repeat.`, `  hotseat chat send job --from alice --kind say --to bob --body hello
   hotseat chat send job --from alice --kind say --to bob --body hello --txid 1
   hotseat chat send job --from bob --kind say --to alice --body done --re 1
-  hotseat chat send job --from alice --kind say --to bob --body-file note.txt`, chatArgs("name"), func(cmd *cobra.Command, args []string) error {
+  hotseat chat send job --from alice --kind say --to bob --body-file note.txt
+  hotseat chat send job --from alice --kind say --body hello --attr topic=build`, chatArgs("name"), func(cmd *cobra.Command, args []string) error {
 		text, err := sendBody(cmd, body, bodyFile)
+		if err != nil {
+			return err
+		}
+		attributes, err := parseAttrs(attr)
 		if err != nil {
 			return err
 		}
@@ -122,13 +131,14 @@ twice.`, `  hotseat chat send job --from alice --kind say --to bob --body hello
 			return err
 		}
 		return call(cmd, "send", client.SendRequest{
-			Chat: args[0],
-			From: from,
-			To:   to,
-			Body: text,
-			TxID: key,
-			Kind: kind,
-			Re:   changedRe(cmd, re),
+			Chat:       args[0],
+			From:       from,
+			To:         to,
+			Body:       text,
+			TxID:       key,
+			Kind:       kind,
+			Re:         changedRe(cmd, re),
+			Attributes: attributes,
 		})
 	})
 	cmd.Flags().StringVar(&from, "from", "", "sender name")
@@ -138,6 +148,7 @@ twice.`, `  hotseat chat send job --from alice --kind say --to bob --body hello
 	cmd.Flags().StringVar(&bodyFile, "body-file", "", "file to read the body from; - reads stdin")
 	cmd.Flags().StringVar(&key, "txid", "", "transaction id; a random 10 hex characters when omitted, so pass one to retry")
 	cmd.Flags().Int64Var(&re, "re", 0, "seq of an earlier message of this chat that this one responds to; omit for none")
+	cmd.Flags().StringArrayVar(&attr, "attr", nil, "attribute as key=value, a lowercase key; repeat for more than one")
 	markRequired(cmd, "from", "kind")
 	return cmd
 }
@@ -377,6 +388,20 @@ func sendBody(cmd *cobra.Command, inline, path string) (string, error) {
 		return "", err
 	}
 	return string(raw), nil
+}
+
+// parseAttrs splits each --attr at its first =. The bus checks the key and value.
+// The error does not echo the argument, which is message content.
+func parseAttrs(args []string) ([]client.Attribute, error) {
+	out := make([]client.Attribute, len(args))
+	for i, arg := range args {
+		key, value, ok := strings.Cut(arg, "=")
+		if !ok {
+			return nil, errors.New("--attr takes key=value")
+		}
+		out[i] = client.Attribute{Key: key, Value: value}
+	}
+	return out, nil
 }
 
 // mintTxID is one attempt id: 10 lowercase hex characters from 5 random bytes.

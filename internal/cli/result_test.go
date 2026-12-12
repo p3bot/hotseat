@@ -459,6 +459,21 @@ func (c *textCursor) messageFields() (client.Message, error) {
 	if err != nil {
 		return msg, err
 	}
+	msg.Attributes = []client.Attribute{}
+	for {
+		f, ok, err := c.ifField("attr")
+		if err != nil {
+			return msg, err
+		}
+		if !ok {
+			break
+		}
+		key, value, found := strings.Cut(f.value, "=")
+		if !found {
+			return msg, fmt.Errorf("result text attr %q", f.value)
+		}
+		msg.Attributes = append(msg.Attributes, client.Attribute{Key: key, Value: value})
+	}
 	msg.To = []string{}
 	for {
 		if c.i >= len(c.raw) {

@@ -24,7 +24,12 @@ import (
 	"github.com/p3bot/hotseat/internal/store"
 )
 
-const requestOverhead = 64 * 1024
+// A JSON string encodes one byte of text as at most six bytes (\u00XX).
+const jsonEscape = 6
+
+// requestOverhead is what a request may hold beside its body: the largest legal
+// attribute list with every byte escaped, then the envelope and the transaction id.
+const requestOverhead int64 = maxAttributes*(int64(len(`{"key":"","value":""},`))+(maxAttributeKey+maxAttributeValue)*jsonEscape) + 64*1024
 
 // Options configures a running listener.
 type Options struct {
@@ -282,14 +287,15 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	var req struct {
-		Chat   *string         `json:"chat"`
-		From   *string         `json:"from"`
-		To     json.RawMessage `json:"to"`
-		Body   *string         `json:"body"`
-		TxID   *string         `json:"txid"`
-		Kind   *string         `json:"kind"`
-		Re     json.RawMessage `json:"re"`
-		Holder *string         `json:"holder"`
+		Chat       *string         `json:"chat"`
+		From       *string         `json:"from"`
+		To         json.RawMessage `json:"to"`
+		Body       *string         `json:"body"`
+		TxID       *string         `json:"txid"`
+		Kind       *string         `json:"kind"`
+		Re         json.RawMessage `json:"re"`
+		Attributes json.RawMessage `json:"attributes"`
+		Holder     *string         `json:"holder"`
 	}
 	if !s.decode(w, r, "send", "", start, &req) {
 		return
@@ -326,6 +332,13 @@ func (s *server) handleSend(w http.ResponseWriter, r *http.Request) {
 	if hasRe {
 		in.Re = &re
 	}
+	attrs, err := parseAttributes(req.Attributes)
+	if err != nil {
+		res, rerr := asRefused(err)
+		s.finish(w, "send", in.Chat, start, res, rerr)
+		return
+	}
+	in.Attributes = attrs
 	res, err := s.svc.Send(r.Context(), in)
 	s.finish(w, "send", in.Chat, start, res, err)
 }
@@ -615,9 +628,6 @@ func requestLimit(maxBody int) int64 {
 	if maxBody < 1 {
 		maxBody = DefaultMaxBody
 	}
-	// A JSON string encodes one body byte as at most six bytes (\u00XX).
-	// requestOverhead is the envelope and the transaction id.
-	const jsonEscape = 6
 	if int64(maxBody) > (math.MaxInt64-requestOverhead)/jsonEscape {
 		return math.MaxInt64
 	}
@@ -745,9 +755,16 @@ type wireMessage struct {
 	TxID string   `json:"txid"`
 	Kind string   `json:"kind"`
 	Re   *int64   `json:"re"`
-	Chat string   `json:"chat,omitempty"`
+	// Attributes is always present, [] when the message has none.
+	Attributes []wireAttribute `json:"attributes"`
+	Chat       string          `json:"chat,omitempty"`
 	// Position is set only by the cross-chat reads. A stored position is never zero.
 	Position int64 `json:"position,omitempty"`
+}
+
+type wireAttribute struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
 }
 
 type wireChat struct {
@@ -850,17 +867,22 @@ func toWireMessage(m store.Message) wireMessage {
 	if to == nil {
 		to = []string{}
 	}
+	attrs := make([]wireAttribute, len(m.Attributes))
+	for i, a := range m.Attributes {
+		attrs[i] = wireAttribute(a)
+	}
 	return wireMessage{
-		Seq:      m.Seq,
-		Time:     m.Time,
-		From:     m.From,
-		To:       to,
-		Body:     m.Body,
-		TxID:     m.TxID,
-		Kind:     m.Kind,
-		Re:       m.Re,
-		Chat:     m.Chat,
-		Position: m.Position,
+		Seq:        m.Seq,
+		Time:       m.Time,
+		From:       m.From,
+		To:         to,
+		Body:       m.Body,
+		TxID:       m.TxID,
+		Kind:       m.Kind,
+		Re:         m.Re,
+		Attributes: attrs,
+		Chat:       m.Chat,
+		Position:   m.Position,
 	}
 }
 

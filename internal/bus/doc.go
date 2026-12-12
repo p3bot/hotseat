@@ -29,7 +29,7 @@
 // and answers pass or fail with no token, on every address.
 //
 //	POST /create   {"name":"job","task"?,"ticket"?,"seat"?,"directory"?,"prompts"?,"custom"?,"roster"?,"permission"?}
-//	POST /send     {"chat","from","to","body","txid","kind","re"?,"holder"?}
+//	POST /send     {"chat","from","to","body","txid","kind","re"?,"attributes"?,"holder"?}
 //	POST /read     {"chat","cursor","limit","name"?,"kinds"?}
 //	POST /wait     {"chat","cursor","name"?,"deadline"?,"kinds"?}
 //	POST /watch    {"cursor"?,"position"?,"chat"?,"rev"?,"limit"?,"deadline"?}
@@ -58,6 +58,15 @@
 // chat, a seq that does not exist, and the send's own seq are
 // refused and write nothing. Every message object from send, read, wait,
 // watch, and /messages has re, the integer or null.
+//
+// attributes is an ordered array of {"key","value"} string objects carried
+// beside the body. The bus stores and returns them and knows no key's meaning.
+// Omit it or send [] for none. null, a non-array, and an element that is not
+// exactly those two strings are refused. A key is a lowercase ASCII letter,
+// then lowercase letters, digits, or hyphens, at most 32 bytes. A value is
+// non-empty UTF-8 of at most 256 bytes with no control character. A key may
+// repeat, and a message takes at most 256 attributes. Every message object has
+// attributes, [] when it has none. Like the body, they stay out of the log.
 //
 // deadline is a Go duration such as "30s" or "500ms", or an RFC3339 end time.
 // Omit it, or send "", to wait until a match or a dropped connection.
@@ -121,10 +130,11 @@
 // the message, including kind, and the chat. An attempt is the
 // chat, the sender, and the transaction id. The bus requires that id
 // and does not generate one. The same attempt with the same kind, to, body,
-// and re returns the original message and already_stored true, including
-// after the chat is closed, and writes nothing. The same attempt with
-// a different kind, to, body, or re is refused, including re present against
-// absent. A different name order in to is different content. Another sender
+// re, and attributes returns the original message and already_stored true,
+// including after the chat is closed, and writes nothing. The same attempt
+// with a different kind, to, body, re, or attributes is refused, including re
+// present against absent. A different order in to or attributes is different
+// content. Another sender
 // using that transaction id stores a new message. Close sets status to closed
 // and still accepts a new message. That send reports status closed.
 // Join, member, session, and members follow the same rules on a closed

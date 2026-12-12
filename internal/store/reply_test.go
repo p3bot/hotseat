@@ -187,6 +187,7 @@ const replyMessagesHead = `CREATE TABLE messages (
   txid TEXT NOT NULL,
   kind TEXT NOT NULL,
   re INTEGER,
+  attributes TEXT NOT NULL DEFAULT '[]',
   UNIQUE (chat, sender, txid)`
 
 // writeVersion1 writes a version-1 file whose messages table is built by
