@@ -18,6 +18,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -123,6 +124,24 @@ type Attribute struct {
 func ParseAttribute(text string) (Attribute, bool) {
 	key, value, ok := strings.Cut(text, "=")
 	return Attribute{Key: key, Value: value}, ok
+}
+
+// ParseSeqs reads an attribute value that is one or more positive integers separated by white space, in order.
+// A leading + or leading zeros are accepted. It is false for any other value.
+func ParseSeqs(value string) ([]int64, bool) {
+	fields := strings.Fields(value)
+	if len(fields) == 0 {
+		return nil, false
+	}
+	seqs := make([]int64, len(fields))
+	for i, f := range fields {
+		n, err := strconv.ParseInt(f, 10, 64)
+		if err != nil || n < 1 {
+			return nil, false
+		}
+		seqs[i] = n
+	}
+	return seqs, true
 }
 
 // Message is one transcript entry as the bus returned it.

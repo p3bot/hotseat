@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -726,5 +727,30 @@ func TestWatchSendsOnlySetFieldsAndDecodesMoreAndRev(t *testing.T) {
 	}
 	if res.Messages == nil || len(*res.Messages) != 1 || (*res.Messages)[0].Chat != "job" {
 		t.Fatalf("messages = %+v", res.Messages)
+	}
+}
+
+func TestParseSeqsReadsOnlyPositiveIntegersSeparatedByWhiteSpace(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  []int64
+	}{
+		{"6", []int64{6}},
+		{"6 8 3", []int64{6, 8, 3}},
+		{"+3 007", []int64{3, 7}},
+		{" 6  3 ", []int64{6, 3}},
+		{"6\u00a03", []int64{6, 3}},
+		{"", nil},
+		{" ", nil},
+		{"0", nil},
+		{"6 -3", nil},
+		{"6,3", nil},
+		{"6 and 3", nil},
+		{"9223372036854775808", nil},
+	} {
+		got, ok := ParseSeqs(tc.value)
+		if ok != (tc.want != nil) || !slices.Equal(got, tc.want) {
+			t.Errorf("%q: %v %v, want %v", tc.value, got, ok, tc.want)
+		}
 	}
 }

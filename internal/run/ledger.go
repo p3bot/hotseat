@@ -10,8 +10,6 @@ import (
 	"cmp"
 	"math"
 	"slices"
-	"strconv"
-	"strings"
 
 	"github.com/p3bot/hotseat/internal/client"
 )
@@ -704,30 +702,13 @@ func (l ledger) fixesOf(turn int64) int {
 	return n
 }
 
-// parseGroup reads one group attribute: one or more seqs separated by spaces.
-func parseGroup(value string) ([]int64, bool) {
-	fields := strings.Fields(value)
-	if len(fields) == 0 {
-		return nil, false
-	}
-	g := make([]int64, len(fields))
-	for i, f := range fields {
-		n, err := strconv.ParseInt(f, 10, 64)
-		if err != nil || n < 1 {
-			return nil, false
-		}
-		g[i] = n
-	}
-	return g, true
-}
-
 // aggregate checks the group attributes of a seat's aggregate against the set's findings and returns its issues with
 // each kept finding first and its duplicates after, in seq order. Every finding is in exactly one group.
 func aggregate(m client.Message, findings []int64) ([][]int64, bool) {
 	seen := make(map[int64]bool)
 	var groups [][]int64
 	for _, value := range attrValues(m, attrGroup) {
-		g, ok := parseGroup(value)
+		g, ok := client.ParseSeqs(value)
 		if !ok {
 			return nil, false
 		}

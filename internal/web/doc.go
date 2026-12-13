@@ -22,8 +22,12 @@
 // the page. The page does not ask for a cursor or a limit, and the server
 // does not keep that place. Send posts to /chats/{name}/messages.
 // Attributes are one key=value per line, split at the first = and sent in
-// order. The page knows no key. A line with no = is refused before the send
+// order. The page checks no key. A line with no = is refused before the send
 // reaches the bus.
+// A message header shows each attribute once, as a chip of its key and value.
+// On an aggregate, a group whose value is a list of seqs is instead an entry
+// in a list of issues, the kept seq and then the dropped ones, linked as re
+// is. Any other group stays a chip. Keys and values are shown as text.
 // A stored send redirects to the chat. A refused send leaves the form open
 // with the posted values. The page script fills an empty transaction id
 // when Send is submitted. The server forwards the posted id and does not

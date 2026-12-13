@@ -9,6 +9,7 @@ package web
 import (
 	"html/template"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"time"
@@ -78,11 +79,65 @@ func (m messageItem) Anchor() string {
 // ReHref links the message re names: its chat's history group with
 // that message at the top. It is empty when there is no re or no chat link.
 func (m messageItem) ReHref() string {
-	if m.Message.Re == nil || m.Href == "" {
+	if m.Message.Re == nil {
 		return ""
 	}
-	re := *m.Message.Re
-	return olderHref(m.Href, paramBefore, re+1) + "#" + messageAnchor(m.Chat, re)
+	return m.seqHref(*m.Message.Re)
+}
+
+// seqHref links the message seq of this chat: the history group with that
+// message at the top. It is empty when the chat has no link, and for the
+// largest int64, which has no next seq to page before.
+func (m messageItem) seqHref(seq int64) string {
+	if m.Href == "" || seq == math.MaxInt64 {
+		return ""
+	}
+	return olderHref(m.Href, paramBefore, seq+1) + "#" + messageAnchor(m.Chat, seq)
+}
+
+// The one kind and key the page reads. Every other attribute is a chip.
+const (
+	messageKindAggregate = "aggregate"
+	attrGroup            = "group"
+)
+
+// attributeView splits a message's attributes for its header, each in the
+// order sent. Every attribute is in exactly one of Chips and Issues.
+type attributeView struct {
+	Chips  []client.Attribute
+	Issues []issue
+}
+
+// issue is one group of an aggregate: the kept finding and the duplicates it drops.
+type issue struct {
+	Kept    seqLink
+	Dropped []seqLink
+}
+
+// seqLink is a seq of the message's chat. Href is empty when the seq has no link.
+type seqLink struct {
+	Seq  int64
+	Href string
+}
+
+// Attributes is the message's attributes as its header shows them.
+// A group of an aggregate that is not a list of seqs stays a chip.
+func (m messageItem) Attributes() attributeView {
+	var v attributeView
+	for _, a := range m.Message.Attributes {
+		if m.Message.Kind == messageKindAggregate && a.Key == attrGroup {
+			if seqs, ok := client.ParseSeqs(a.Value); ok {
+				links := make([]seqLink, len(seqs))
+				for i, seq := range seqs {
+					links[i] = seqLink{Seq: seq, Href: m.seqHref(seq)}
+				}
+				v.Issues = append(v.Issues, issue{Kept: links[0], Dropped: links[1:]})
+				continue
+			}
+		}
+		v.Chips = append(v.Chips, a)
+	}
+	return v
 }
 
 // messageAnchor names a message by chat and seq. The seq follows the last '-', so no two pairs collide.
@@ -285,6 +340,15 @@ pre.body.source { white-space: pre-wrap; overflow-wrap: anywhere; margin: 1rem 0
 .meta .from { display: inline-block; min-width: 12ch; max-width: 100%; margin-right: 0.75rem; color: var(--fg); overflow-wrap: anywhere; vertical-align: baseline; }
 .meta .to { overflow-wrap: anywhere; color: var(--fg); }
 .meta .when { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.attrs, .issues ul { list-style: none; display: flex; flex-wrap: wrap; margin: 0; padding: 0; }
+.attrs { gap: 0.3rem 0.4rem; margin-top: 0.35rem; font-size: 0.75rem; line-height: 1.4; }
+.attr { min-width: 0; padding: 0.05rem 0.45rem; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); overflow-wrap: anywhere; }
+.attr-key { color: var(--muted); }
+.attr-value { font-weight: 650; white-space: pre-wrap; }
+.issues { display: flex; align-items: baseline; gap: 1rem; margin-top: 0.35rem; font-size: 0.875rem; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.issues ul { gap: 0.15rem 1rem; min-width: 0; }
+.issues li { min-width: 0; overflow-wrap: anywhere; }
+.issues-label, .issues .dropped { color: var(--muted); }
 .foot { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: 1rem 0 0.15rem; font-size: 0.875rem; color: var(--muted); }
 .foot .seq-n { color: var(--fg); font-variant-numeric: tabular-nums; }
 .foot-start { display: flex; align-items: baseline; gap: 0.6rem; }
@@ -921,13 +985,17 @@ pre.body.source { white-space: pre-wrap; overflow-wrap: anywhere; margin: 1rem 0
 </aside>{{end}}{{define "chatRows"}}{{range .}}<li class="chat"><p class="chat-name">{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}<span class="name">{{.Name}}</span>{{end}}</p>{{if or .Task .Ticket .Seat}}<dl class="chat-binding">{{if .Task}}<div><dt>Task</dt><dd>{{.Task}}</dd></div>{{end}}{{if .Ticket}}<div><dt>Ticket</dt><dd>{{.Ticket}}</dd></div>{{end}}{{if .Seat}}<div><dt>Seat</dt><dd>{{.Seat}}</dd></div>{{end}}</dl>{{end}}</li>
 {{end}}{{end}}
 {{define "messageItem"}}<li class="message" id="{{.Anchor}}" data-seq="{{.Message.Seq}}"{{with .Message.Position}} data-position="{{.}}"{{end}} data-chat="{{.Chat}}"><p class="where">{{if .Href}}<a href="{{.Href}}">{{.Chat}}</a>{{else}}{{.Chat}}{{end}}</p>
-{{template "messageMeta" .Message}}
+{{template "messageMeta" .Message}}{{template "messageAttributes" .Attributes}}
 {{template "messageBody" .Message}}
 {{template "messageFoot" .}}
 </li>{{end}}
 {{define "olderMarker"}}{{if .Full}}<div id="more" data-next="{{.NextPage}}"></div>
 {{end}}{{end}}
 {{define "messageMeta"}}<p class="meta"><span class="who">From: <span class="from">{{.From}}</span>{{if .To}} To: <span class="to">{{range $i, $name := .To}}{{if $i}}, {{end}}<span class="addressee">{{$name}}</span>{{end}}</span>{{end}}</span><span class="meta-end"><time class="when" datetime="{{.Time}}">{{viewTime .Time}}</time><span class="msg-actions"><button type="button" class="markdown" aria-pressed="false" aria-label="Markdown" title="Markdown"><svg viewBox="25 22 165 84" aria-hidden="true"><path fill="currentColor" d="M30 98V30h20l20 25 20-25h20v68H90V59L70 84 50 59v39zm125 0-30-33h20V30h20v35h20z"/></svg></button><button type="button" class="copy" aria-label="Copy markdown" title="Copy markdown"><svg class="icon-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><svg class="icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></button></span></span></p>{{end}}
+{{define "messageAttributes"}}{{if .Chips}}
+<ul class="attrs" aria-label="Attributes">{{range .Chips}}<li class="attr"><span class="attr-key">{{.Key}}</span> <span class="attr-value">{{.Value}}</span></li>{{end}}</ul>{{end}}{{if .Issues}}
+<div class="issues"><span class="issues-label">Issues</span> <ul>{{range .Issues}}<li>{{template "seqLink" .Kept}}{{if .Dropped}} <span class="dropped">drops{{range .Dropped}} {{template "seqLink" .}}{{end}}</span>{{end}}</li>{{end}}</ul></div>{{end}}{{end}}
+{{define "seqLink"}}{{if .Href}}<a href="{{.Href}}">{{.Seq}}</a>{{else}}{{.Seq}}{{end}}{{end}}
 {{define "messageBody"}}<div class="body rendered">{{renderBody .Body}}</div><pre class="body source" hidden>{{.Body}}</pre>{{end}}
 {{define "messageFoot"}}<p class="foot"><span class="foot-start"><span class="seq-n">{{.Message.Seq}}</span>{{with .ReHref}}<a class="re" href="{{.}}">re {{$.Message.Re}}</a>{{else}}{{if .Message.Re}}<span class="re">re {{.Message.Re}}</span>{{end}}{{end}}</span><span class="kind" data-kind="{{.Message.Kind}}">{{.Message.Kind}}</span></p>{{end}}
 `
