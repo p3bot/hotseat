@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/p3bot/hotseat/internal/bus"
 	"github.com/p3bot/hotseat/internal/client"
 )
 
@@ -151,7 +152,8 @@ func (e *engine) writeRecord(w client.RecordWrite) (client.Result, error) {
 
 // announce sends the settle to owner with re the agreed proposal. Its transaction id is fixed by the finding,
 // so a continuation that announces again stores no second copy. The body comes only from the settle record, the
-// stored finding, and the stored proposal, so a live run and a continuation send the same bytes.
+// stored finding, and the stored proposal, so a live run and a continuation of one build
+// send the same bytes.
 func (e *engine) announce(l ledger, s client.Settle) error {
 	finding, ok := l.bySeq[s.Finding]
 	if !ok {
@@ -193,7 +195,7 @@ const maxTitle = 120
 // It is empty when no line has text.
 func titleOf(body string) string {
 	for line := range strings.Lines(body) {
-		title := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#"))
+		title := headingText(strings.TrimSpace(line))
 		if title == "" {
 			continue
 		}
@@ -205,15 +207,26 @@ func titleOf(body string) string {
 	return ""
 }
 
+// headingText is line without its Markdown heading marks: one to six # before a space, a tab, or the end of the line.
+// Any other leading # is text.
+func headingText(line string) string {
+	rest := strings.TrimLeft(line, "#")
+	if len(line)-len(rest) > 6 || rest != "" && rest[0] != ' ' && rest[0] != '\t' {
+		return line
+	}
+	return strings.TrimSpace(rest)
+}
+
 // announceSettles sends the announcement of every settle record again, before a continuation resumes any work
-// or closes on a stored stopping done.
+// or closes on a stored stopping done. A copy stored with other content already holds the transaction id, so that
+// refusal is not a stop: another build may word the announcement differently, and nothing reads it as state.
 func (e *engine) announceSettles() error {
 	l, err := e.ledgerOn(e.child)
 	if err != nil {
 		return e.busErr(err)
 	}
 	for _, s := range l.recs.settles {
-		if err := e.announce(l, s); err != nil {
+		if err := e.announce(l, s); err != nil && !refusedFor(err, bus.ReasonKeyConflict) {
 			return err
 		}
 	}

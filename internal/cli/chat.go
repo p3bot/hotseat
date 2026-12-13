@@ -390,16 +390,16 @@ func sendBody(cmd *cobra.Command, inline, path string) (string, error) {
 	return string(raw), nil
 }
 
-// parseAttrs splits each --attr at its first =. The bus checks the key and value.
+// parseAttrs reads each --attr as key=value.
 // The error does not echo the argument, which is message content.
 func parseAttrs(args []string) ([]client.Attribute, error) {
 	out := make([]client.Attribute, len(args))
 	for i, arg := range args {
-		key, value, ok := strings.Cut(arg, "=")
+		attr, ok := client.ParseAttribute(arg)
 		if !ok {
 			return nil, errors.New("--attr takes key=value")
 		}
-		out[i] = client.Attribute{Key: key, Value: value}
+		out[i] = attr
 	}
 	return out, nil
 }

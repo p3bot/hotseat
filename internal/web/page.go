@@ -45,6 +45,7 @@ type page struct {
 	From        string
 	ToText      string
 	MessageKind string
+	AttrText    string
 	Body        string
 	TxID        string
 	Send        *sendView
@@ -176,6 +177,7 @@ func viewTime(raw string) string {
 	return parsed.In(time.Local).Format("2006-01-02 15:04:05.000")
 }
 
+// A browser drops one newline after a textarea tag, so each textarea starts with one to keep a posted leading newline.
 const pageSource = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -361,10 +363,6 @@ pre.body.source { white-space: pre-wrap; overflow-wrap: anywhere; margin: 1rem 0
 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/></svg>
 </button>
 </header>
-{{if .Send}}<section id="send-result">
-<p id="send-outcome">{{.Send.Outcome}}</p>
-{{if .Send.Reason}}<p id="send-reason">{{.Send.Reason}}</p>{{end}}
-</section>{{end}}
 <section id="transcript-section"{{if .History}} data-history{{end}}>
 {{if .History}}<p id="newest"><a href="{{.NewestHref}}">Newest messages</a></p>
 {{end}}{{if .Group}}{{if ne .Group.Outcome "ok"}}<p id="read-outcome">{{.Group.Outcome}}</p>
@@ -378,11 +376,20 @@ pre.body.source { white-space: pre-wrap; overflow-wrap: anywhere; margin: 1rem 0
 <form id="send-form" method="post" action="{{.SendAction}}">
 <dialog id="send-dialog"{{if .SendOpen}} data-send-open{{end}}>
 <h2>Send</h2>
+{{if .Send}}<section id="send-result">
+<p id="send-outcome">{{.Send.Outcome}}</p>
+{{if .Send.Reason}}<p id="send-reason">{{.Send.Reason}}</p>{{end}}
+</section>{{end}}
 <label for="from">From <input id="from" name="from" value="{{.From}}" autocomplete="off"></label>
-<label for="to">To <textarea id="to" name="to" rows="3">{{.ToText}}</textarea></label>
+<label for="to">To <textarea id="to" name="to" rows="3">
+{{.ToText}}</textarea></label>
 <p class="hint">One name per line. Empty sends no addressee. Order is kept.</p>
 <label for="kind">Kind <input id="kind" name="kind" value="{{.MessageKind}}" autocomplete="off"></label>
-<label for="body">Body <textarea id="body" name="body" rows="6">{{.Body}}</textarea></label>
+<label for="attributes">Attributes <textarea id="attributes" name="attributes" rows="2">
+{{.AttrText}}</textarea></label>
+<p class="hint">Optional. One key=value per line. Order is kept.</p>
+<label for="body">Body <textarea id="body" name="body" rows="6">
+{{.Body}}</textarea></label>
 <label for="txid">Transaction id <input id="txid" name="txid" value="{{.TxID}}" autocomplete="off"></label>
 <div class="dialog-actions">
 <button type="button" id="send-cancel">Cancel</button>

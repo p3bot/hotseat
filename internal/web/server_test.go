@@ -36,11 +36,11 @@ var pageClient = &http.Client{
 	},
 }
 
-func TestNamesFromLines(t *testing.T) {
-	if got := namesFromLines(""); got == nil || len(got) != 0 {
+func TestLinesOfKeepsOrderRepeatsAndSpacesAndSkipsBlanks(t *testing.T) {
+	if got := linesOf(""); got == nil || len(got) != 0 {
 		t.Fatalf("%#v", got)
 	}
-	got := namesFromLines("carol\r\n\nbob\ncarol\n  bob")
+	got := linesOf("carol\r\n\nbob\ncarol\n  bob")
 	want := []string{"carol", "bob", "carol", "  bob"}
 	if len(got) != len(want) {
 		t.Fatalf("%#v", got)

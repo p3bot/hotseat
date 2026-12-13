@@ -59,7 +59,7 @@ type call struct {
 	Dir   string   `json:"dir"`
 	Stdin string   `json:"stdin"`
 	// Env is a launch's environment.
-	Env []string `json:"env"`
+	Env environ `json:"env"`
 }
 
 type harness struct {
@@ -503,13 +503,12 @@ var txSeq atomic.Int64
 func (h *harness) send(name, from, kind, body string, to []string, attrs ...client.Attribute) client.Message {
 	h.t.Helper()
 	res := h.do("send", client.SendRequest{
-		Chat: name,
-		From: from,
-		To:   to,
-		Body: body,
-		TxID: fmt.Sprintf("t%d", txSeq.Add(1)),
-		Kind: kind,
-
+		Chat:       name,
+		From:       from,
+		To:         to,
+		Body:       body,
+		TxID:       fmt.Sprintf("t%d", txSeq.Add(1)),
+		Kind:       kind,
 		Attributes: attrs,
 	})
 	if res.Outcome != bus.OutcomeOK || res.Message == nil {
@@ -2873,7 +2872,8 @@ func TestMembersReachANonDefaultTokenBusThroughTheirEnvironment(t *testing.T) {
 		}
 		for _, kv := range c.Env {
 			if strings.Contains(kv, token) {
-				t.Fatalf("env holds the token: %s", kv)
+				key, _, _ := strings.Cut(kv, "=")
+				t.Fatalf("env variable %s holds the token", key)
 			}
 			if (strings.HasPrefix(kv, envAddress+"=") && kv != envAddress+"="+h.addr) || (strings.HasPrefix(kv, envTokenFile+"=") && kv != envTokenFile+"="+abs) {
 				t.Fatalf("env keeps an inherited bus variable: %s", kv)

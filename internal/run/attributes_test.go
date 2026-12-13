@@ -91,6 +91,8 @@ func TestSettledNamesTheFindingTheProposalAndTheOutcome(t *testing.T) {
 		{"fix follows", "### Names drift\n\n- Category: gap", kindFinding, `Settled "Names drift" (finding 4) as proposed by bravo (finding): fix follows.`},
 		{"dismissed", "### Names drift\r\nmore", kindDismiss, `Settled "Names drift" (finding 4) as proposed by bravo (dismiss): dismissed.`},
 		{"first line with text", "\n###\nplain words", kindPropose, `Settled "plain words" (finding 4) as proposed by bravo (propose): fix follows.`},
+		{"leading # that is not a heading", "#123 is broken", kindFinding, `Settled "#123 is broken" (finding 4) as proposed by bravo (finding): fix follows.`},
+		{"seven # are not a heading", "####### deep", kindFinding, `Settled "####### deep" (finding 4) as proposed by bravo (finding): fix follows.`},
 		{"no title", " \n#\n", kindFinding, "Settled finding 4 as proposed by bravo (finding): fix follows."},
 		{"long title is cut", long, kindFinding, `Settled "` + strings.Repeat("é", maxTitle) + `…" (finding 4) as proposed by bravo (finding): fix follows.`},
 	} {

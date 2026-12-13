@@ -7,9 +7,32 @@
 package run
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
+
+// environ is a recorded process environment. Every print verb shows only its HOTSEAT_ entries and a count of the rest,
+// because the rest is the developer's shell and may hold credentials.
+type environ []string
+
+func (e environ) Format(s fmt.State, _ rune) {
+	shown := filter(e, func(kv string) bool { return strings.HasPrefix(kv, "HOTSEAT_") })
+	_, _ = fmt.Fprintf(s, "%q and %d hidden", shown, len(e)-len(shown))
+}
+
+func TestPrintedLaunchRecordHidesVariablesThatAreNotHotseats(t *testing.T) {
+	c := call{Kind: "launch", Env: environ{"API_KEY=hush", envAddress + "=127.0.0.1:1", "PATH=/bin"}}
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q"} {
+		for _, v := range []any{c, []call{c}, &c, c.Env} {
+			got := fmt.Sprintf(verb, v)
+			if strings.Contains(got, "hush") || strings.Contains(got, "/bin") || !strings.Contains(got, envAddress) || !strings.Contains(got, "2 hidden") {
+				t.Errorf("%s of %T prints %s", verb, v, got)
+			}
+		}
+	}
+}
 
 func TestMemberEnvReplacesInheritedBusVariablesAndRemovesATokenFileRunDoesNotHave(t *testing.T) {
 	inherited := []string{"PATH=/bin", envAddress + "=old:1", envTokenFile + "=/old/token", envAddress + "_OTHER=kept"}

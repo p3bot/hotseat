@@ -288,14 +288,21 @@ func (s Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		renderSend(s, w, p)
 		return
 	}
+	attrs, ok := attributesFromLines(p.AttrText)
+	if !ok {
+		s.logger().Info("call", "op", "send", "outcome", bus.OutcomeRefused, "reason", reasonAttributeLine)
+		s.rejectSend(w, r, p, sendView{Outcome: bus.OutcomeRefused, Reason: reasonAttributeLine})
+		return
+	}
 	start := time.Now()
 	res, err := client.Do(r.Context(), s.BusAddress, "send", s.Token, client.SendRequest{
-		Chat: name,
-		From: p.From,
-		To:   namesFromLines(p.ToText),
-		Body: p.Body,
-		TxID: p.TxID,
-		Kind: p.MessageKind,
+		Chat:       name,
+		From:       p.From,
+		To:         linesOf(p.ToText),
+		Body:       p.Body,
+		TxID:       p.TxID,
+		Kind:       p.MessageKind,
+		Attributes: attrs,
 	})
 	if err != nil {
 		if r.Context().Err() != nil {
@@ -311,11 +318,19 @@ func (s Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, chatPath(name), http.StatusSeeOther)
 		return
 	}
-	p.Send = &sendView{Outcome: res.Outcome, Reason: res.Reason}
 	if res.Chat != nil {
 		p.Status = res.Chat.Status
 		p.StatusKnown = true
 	}
+	s.rejectSend(w, r, p, sendView{Outcome: res.Outcome, Reason: res.Reason})
+}
+
+// reasonAttributeLine does not echo the line, which is message content.
+const reasonAttributeLine = "each attribute line must be key=value"
+
+// rejectSend answers a send that did not store: the newest group, and the dialog open on the posted fields and view.
+func (s Server) rejectSend(w http.ResponseWriter, r *http.Request, p page, view sendView) {
+	p.Send = &view
 	if err := s.fillRecent(r.Context(), &p, 0, true); err != nil {
 		if r.Context().Err() != nil {
 			return
@@ -355,6 +370,7 @@ func fillPosted(p *page, r *http.Request) {
 	p.From = r.PostForm.Get("from")
 	p.ToText = r.PostForm.Get("to")
 	p.MessageKind = r.PostForm.Get("kind")
+	p.AttrText = r.PostForm.Get("attributes")
 	p.Body = r.PostForm.Get("body")
 	p.TxID = r.PostForm.Get("txid")
 }
@@ -656,9 +672,22 @@ func splitAuthority(hostport, scheme string) (string, string, bool) {
 	return host, port, true
 }
 
-// namesFromLines keeps order, including repeats. A blank line is not a name.
-// Lines are not trimmed, so a space inside a name still reaches the bus.
-func namesFromLines(text string) []string {
+// attributesFromLines reads one key=value per line, in order. It is false when a line has no =.
+func attributesFromLines(text string) ([]client.Attribute, bool) {
+	var out []client.Attribute
+	for _, line := range linesOf(text) {
+		attr, ok := client.ParseAttribute(line)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, attr)
+	}
+	return out, true
+}
+
+// linesOf keeps order, including repeats, and skips blank lines.
+// Lines are not trimmed, so a space inside one still reaches the bus.
+func linesOf(text string) []string {
 	if text == "" {
 		return []string{}
 	}

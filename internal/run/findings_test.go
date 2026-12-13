@@ -1128,23 +1128,33 @@ func TestContinueMidDiscussionRestartsTheOpenFindingAndItsFollowUp(t *testing.T)
 }
 
 func TestContinueAfterASettleRecordAnnouncesItOnceAndRunsTheFixAgain(t *testing.T) {
-	for _, announced := range []bool{false, true} {
-		t.Run(fmt.Sprintf("announced %v", announced), func(t *testing.T) {
-			continueAfterSettle(t, announced)
+	for _, tc := range []struct {
+		name   string
+		stored func(client.Message) string
+	}{
+		{"not announced", nil},
+		{"announced", func(f client.Message) string { return settledBy(f, kindFinding, "bravo") }},
+		{"announced in another build's words", func(f client.Message) string { return "Settled finding " + seqOf(f) + ", worded differently." }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			continueAfterSettle(t, tc.stored)
 		})
 	}
 }
 
-func continueAfterSettle(t *testing.T, announced bool) {
+// continueAfterSettle continues a run whose settle record is stored. A non-nil stored gives the body already announced.
+func continueAfterSettle(t *testing.T, stored func(client.Message) string) {
 	h := newHarness(t)
 	h.keptMembers(abcRoster...)
 	turn, f := h.reviewed()
 	h.closed(turn, f)
 	h.settledOn(f)
-	if announced {
+	want := settledBy(f, kindFinding, "bravo")
+	if stored != nil {
+		want = stored(f)
 		re := f.Seq
 		res := h.do("send", client.SendRequest{
-			Chat: "kept", From: fromRun, To: []string{fromOwner}, Body: settledBy(f, kindFinding, "bravo"),
+			Chat: "kept", From: fromRun, To: []string{fromOwner}, Body: want,
 			TxID: "settled/" + seqOf(f), Kind: kindSettled, Re: &re,
 		})
 		if res.Outcome != bus.OutcomeOK {
@@ -1163,7 +1173,7 @@ func continueAfterSettle(t *testing.T, announced bool) {
 	recs := h.recordsOf("kept")
 	wantAnnounced(t, msgs, recs)
 	settled := first(msgs, fromRun, kindSettled)
-	if settled.Body != settledBy(f, kindFinding, "bravo") || settled.Seq > first(msgs, "bravo", kindFixed).Seq {
+	if settled.Body != want || settled.Seq > first(msgs, "bravo", kindFixed).Seq {
 		t.Fatalf("announcement %+v is not before the fix", settled)
 	}
 	if len(recs.fixes) != 1 || recs.fixes[0].Fixed != first(msgs, "bravo", kindFixed).Seq {

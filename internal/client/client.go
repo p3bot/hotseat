@@ -18,6 +18,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -116,6 +117,12 @@ type Result struct {
 type Attribute struct {
 	Key   string `json:"key"`
 	Value string `json:"value"`
+}
+
+// ParseAttribute splits key=value at its first =. It is false when text has no =. The bus checks the key and value.
+func ParseAttribute(text string) (Attribute, bool) {
+	key, value, ok := strings.Cut(text, "=")
+	return Attribute{Key: key, Value: value}, ok
 }
 
 // Message is one transcript entry as the bus returned it.
