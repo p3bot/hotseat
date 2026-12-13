@@ -195,7 +195,7 @@ func TestStatusIsClosedOnlyWhenNoConductorHoldsTheLease(t *testing.T) {
 func TestStatusCountsFindingsFromTheWholeLedgerAndNamesTheOneBeingWorkedOn(t *testing.T) {
 	h := newHarness(t)
 	h.keptChat(abcRoster...)
-	turn := h.send("kept", "alpha", kindTurn, "mode: parallel\nreview", []string{"bravo", "charlie"})
+	turn := h.send("kept", "alpha", kindTurn, "review", []string{"bravo", "charlie"}, parallel)
 	f1 := h.send("kept", "bravo", kindFinding, "one", abcRoster)
 	f2 := h.send("kept", "charlie", kindFinding, "two", abcRoster)
 	dup := h.send("kept", "charlie", kindFinding, "one again", abcRoster)
@@ -233,7 +233,7 @@ func TestStatusCountsFindingsFromTheWholeLedgerAndNamesTheOneBeingWorkedOn(t *te
 func TestStatusNamesNoFindingAfterAHaltOnAnEarlierOne(t *testing.T) {
 	h := newHarness(t)
 	h.keptChat(abcRoster...)
-	turn := h.send("kept", "alpha", kindTurn, "mode: parallel\nreview", []string{"bravo", "charlie"})
+	turn := h.send("kept", "alpha", kindTurn, "review", []string{"bravo", "charlie"}, parallel)
 	f1 := h.send("kept", "bravo", kindFinding, "one", abcRoster)
 	f2 := h.send("kept", "charlie", kindFinding, "two", abcRoster)
 	h.send("kept", "bravo", kindSay, "found", []string{"alpha"})
@@ -253,7 +253,7 @@ func TestStatusNamesNoFindingAfterAHaltOnAnEarlierOne(t *testing.T) {
 func TestStatusCountsADismissalAsSettledAndNeverFixed(t *testing.T) {
 	h := newHarness(t)
 	h.keptChat(abcRoster...)
-	turn := h.send("kept", "alpha", kindTurn, "mode: parallel\nreview", []string{"bravo"})
+	turn := h.send("kept", "alpha", kindTurn, "review", []string{"bravo"}, parallel)
 	f := h.send("kept", "bravo", kindFinding, "one", abcRoster)
 	h.send("kept", "bravo", kindSay, "found", []string{"alpha"})
 	h.closed(turn, f)

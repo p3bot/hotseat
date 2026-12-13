@@ -123,6 +123,8 @@ type messageFile struct {
 	Body string   `json:"body"`
 	// Re is empty for none, "$re" for the --re value the prompt gives, "$line:key" for that prompt line, or a seq.
 	Re string `json:"re,omitempty"`
+	// Attributes fill "$line:key" as Re does, and "$each:key" sends one attribute for each field of that prompt line.
+	Attributes []client.Attribute `json:"attributes,omitempty"`
 }
 
 func newHarness(t *testing.T) *harness {
@@ -498,7 +500,7 @@ func (h *harness) do(op string, body any) client.Result {
 
 var txSeq atomic.Int64
 
-func (h *harness) send(name, from, kind, body string, to []string) client.Message {
+func (h *harness) send(name, from, kind, body string, to []string, attrs ...client.Attribute) client.Message {
 	h.t.Helper()
 	res := h.do("send", client.SendRequest{
 		Chat: name,
@@ -507,6 +509,8 @@ func (h *harness) send(name, from, kind, body string, to []string) client.Messag
 		Body: body,
 		TxID: fmt.Sprintf("t%d", txSeq.Add(1)),
 		Kind: kind,
+
+		Attributes: attrs,
 	})
 	if res.Outcome != bus.OutcomeOK || res.Message == nil {
 		h.t.Fatalf("send %s: %s", kind, res.Reason)
@@ -961,7 +965,7 @@ func TestFirstLaunchHasNoResumeAndLaterLaunchReusesIt(t *testing.T) {
 	if chat.Directory != h.dir {
 		t.Fatalf("directory %s", chat.Directory)
 	}
-	h.send(name, "alpha", "turn", "mode: parallel\nlook", []string{"bravo"})
+	h.send(name, "alpha", "turn", "look", []string{"bravo"}, parallel)
 	deadline = time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
 		if len(launches(h.calls(), "bravo")) >= 2 {
@@ -1224,7 +1228,7 @@ func TestParallelSerialBadTurnAndAct(t *testing.T) {
 	}
 	h.hold("bravo")
 	h.hold("charlie")
-	h.send(name, "alpha", "turn", "mode: parallel\nreview", []string{"charlie", "bravo"})
+	h.send(name, "alpha", "turn", "review", []string{"charlie", "bravo"}, parallel)
 	deadline = time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
 		if len(launches(h.calls(), "bravo")) >= 2 && len(launches(h.calls(), "charlie")) >= 2 {
@@ -1238,7 +1242,7 @@ func TestParallelSerialBadTurnAndAct(t *testing.T) {
 	h.release("bravo")
 	h.release("charlie")
 	h.hold("bravo")
-	h.send(name, "alpha", "turn", "mode: serial\nreview", []string{"bravo", "charlie"})
+	h.send(name, "alpha", "turn", "review", []string{"bravo", "charlie"}, serial)
 	time.Sleep(200 * time.Millisecond)
 	if len(launches(h.calls(), "charlie")) != 2 {
 		t.Fatalf("serial started charlie early: %d", len(launches(h.calls(), "charlie")))
@@ -1253,7 +1257,7 @@ func TestParallelSerialBadTurnAndAct(t *testing.T) {
 	}
 	h.send(name, "alpha", "turn", "nope", nil)
 	h.send(name, "alpha", "act", "go", []string{"bravo"})
-	h.send(name, "alpha", "turn", "mode: parallel\nrest", []string{"nobody", "bravo"})
+	h.send(name, "alpha", "turn", "rest", []string{"nobody", "bravo"}, parallel)
 	deadline = time.Now().Add(8 * time.Second)
 	var bad, act int
 	for time.Now().Before(deadline) {
@@ -1307,7 +1311,7 @@ func TestFollowUpWaitsForBootstrapAndLimitSkipsIt(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	h.send(name, "alpha", "turn", "mode: serial\nreview", []string{"bravo"})
+	h.send(name, "alpha", "turn", "review", []string{"bravo"}, serial)
 	time.Sleep(150 * time.Millisecond)
 	if len(launches(h.calls(), "alpha")) != 1 {
 		t.Fatalf("follow-up overlapped bootstrap: %+v", launches(h.calls(), "alpha"))
@@ -1625,7 +1629,7 @@ func TestHandoffIsOnlyTheTimeoutFactAndFollowUpStillRuns(t *testing.T) {
 	if first.Time == "" || strings.Contains(first.Stdin, "The set has finished.") {
 		t.Fatalf("first handoff %q", first.Stdin)
 	}
-	h.send(name, "alpha", "turn", "mode: serial\nreview", []string{"charlie"})
+	h.send(name, "alpha", "turn", "review", []string{"charlie"}, serial)
 	deadline = time.Now().Add(8 * time.Second)
 	var follow call
 	for time.Now().Before(deadline) {
@@ -1664,7 +1668,7 @@ func TestFirstRunSkipsATurnWhoseProofIsAlreadyInTheBatch(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	h.hold("bravo")
-	h.send(name, "alpha", "turn", "mode: serial\none", []string{"bravo"})
+	h.send(name, "alpha", "turn", "one", []string{"bravo"}, serial)
 	deadline = time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
 		if len(launches(h.calls(), "bravo")) >= 2 {
@@ -1672,8 +1676,8 @@ func TestFirstRunSkipsATurnWhoseProofIsAlreadyInTheBatch(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	h.send(name, "alpha", "turn", "mode: serial\ntwo", []string{"bravo"})
-	h.send(name, "alpha", "turn", "mode: serial\nthree", []string{"bravo"})
+	h.send(name, "alpha", "turn", "two", []string{"bravo"}, serial)
+	h.send(name, "alpha", "turn", "three", []string{"bravo"}, serial)
 	h.release("bravo")
 	deadline = time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
@@ -1700,7 +1704,7 @@ func TestResumeClosesBeforeLaunchWhenDoneIsAlreadyStored(t *testing.T) {
 		t.Fatal(res.Reason)
 	}
 	h.send("kept", "owner", kindInstructions, "Review\n\nseat: alpha\n", []string{"alpha", "bravo", "charlie"})
-	h.send("kept", "alpha", "turn", "mode: serial\nreview", []string{"bravo", "charlie"})
+	h.send("kept", "alpha", "turn", "review", []string{"bravo", "charlie"}, serial)
 	h.send("kept", "alpha", "done", "finished", nil)
 	cfg := h.base()
 	cfg.Agents = "alpha=hotseat/grok:g1 bravo=hotseat/claude:c1 charlie=hotseat/grok:g2"
@@ -1743,7 +1747,7 @@ func TestDoneDuringTurnStopsTheNextLaunch(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	h.hold("bravo")
-	h.send(name, "alpha", "turn", "mode: serial\nreview", []string{"bravo", "charlie"})
+	h.send(name, "alpha", "turn", "review", []string{"bravo", "charlie"}, serial)
 	deadline = time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
 		if len(launches(h.calls(), "bravo")) >= 2 {
@@ -1807,7 +1811,7 @@ func TestHaltMarksAKilledMemberTimedOutWithoutHandoff(t *testing.T) {
 		t.Fatalf("bootstrap bravo %s charlie %s", h.memberStatus(name, "bravo"), h.memberStatus(name, "charlie"))
 	}
 	h.hold("bravo")
-	h.send(name, "alpha", "turn", "mode: parallel\nreview", []string{"bravo", "charlie"})
+	h.send(name, "alpha", "turn", "review", []string{"bravo", "charlie"}, parallel)
 	deadline = time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
 		if h.memberStatus(name, "bravo") == statusRunning {
@@ -2328,7 +2332,7 @@ func TestLivePidBlocksTheNextLaunch(t *testing.T) {
 		_, _, err := h.run(cctx, cfg)
 		errCh <- err
 	}()
-	h.send("kept", "bravo", "turn", "mode: serial\nreview", []string{"alpha"})
+	h.send("kept", "bravo", "turn", "review", []string{"alpha"}, serial)
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
 		if !alive(pid) {
@@ -2538,7 +2542,7 @@ func TestRestartSkipsAFinishedTurnAndResumesAfterSay(t *testing.T) {
 		s := "sess-" + name
 		h.setSession("kept", n, s)
 	}
-	h.send("kept", "alpha", "turn", "mode: parallel\nfirst", []string{"bravo"})
+	h.send("kept", "alpha", "turn", "first", []string{"bravo"}, parallel)
 	h.send("kept", "bravo", "say", "reviewed", []string{"alpha"})
 	h.send("kept", "alpha", "say", "note", []string{"bravo"})
 	cfg := h.continuing("kept")
@@ -2591,7 +2595,7 @@ func TestResumeLaunchesAnExitedRecipientWhoHasNotSpoken(t *testing.T) {
 		s := "sess-" + name
 		h.setSession("kept", n, s)
 	}
-	h.send("kept", "alpha", "turn", "mode: parallel\nfirst", []string{"bravo"})
+	h.send("kept", "alpha", "turn", "first", []string{"bravo"}, parallel)
 	h.send("kept", "alpha", "say", "note", []string{"bravo"})
 	cfg := h.continuing("kept")
 	cctx, cancel := ctx()
@@ -2644,7 +2648,7 @@ func TestContinueLaunchesTheOpenTurnWithTheStoredModuleModelAndPermission(t *tes
 		s := "sess-" + name
 		h.setSession("kept", n, s)
 	}
-	h.send("kept", "alpha", "turn", "mode: parallel\nfirst", []string{"bravo"})
+	h.send("kept", "alpha", "turn", "first", []string{"bravo"}, parallel)
 	cctx, cancel := ctx()
 	defer cancel()
 	ch := h.goRun(cctx, h.continueKept())
@@ -2688,7 +2692,7 @@ func TestRunNewStoppedPartWayContinuesFromTheStoredRosterAndPermission(t *testin
 	if !slices.Equal(stored.Roster, seeded("alpha", "bravo")) || stored.Permission != "yolo" {
 		t.Fatalf("stored %+v", stored)
 	}
-	h.send(name, "alpha", kindTurn, "mode: parallel\nlater", []string{"bravo"})
+	h.send(name, "alpha", kindTurn, "later", []string{"bravo"}, parallel)
 	before := len(launches(h.calls(), "bravo"))
 	ch := h.goRun(t.Context(), h.continuing(name))
 	deadline := time.Now().Add(8 * time.Second)
@@ -2729,8 +2733,8 @@ func TestRestartLaunchesAnOlderRecipientBeforeALaterTurn(t *testing.T) {
 	n := "alpha"
 	s := "sess-alpha"
 	h.setSession("kept", n, s)
-	h.send("kept", "alpha", "turn", "mode: serial\nold", []string{"bravo"})
-	h.send("kept", "alpha", "turn", "mode: serial\nnew", []string{"alpha"})
+	h.send("kept", "alpha", "turn", "old", []string{"bravo"}, serial)
+	h.send("kept", "alpha", "turn", "new", []string{"alpha"}, serial)
 	cfg := h.continuing("kept")
 	cctx, cancel := ctx()
 	defer cancel()
@@ -2793,7 +2797,7 @@ func TestReportAndStderrOmitSessionPidAndToken(t *testing.T) {
 		stderrCh <- stderr
 	}()
 	name := h.waitName()
-	h.send(name, "alpha", "turn", "mode: parallel\nreview", []string{"bravo"})
+	h.send(name, "alpha", "turn", "review", []string{"bravo"}, parallel)
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
 		if len(launches(h.calls(), "bravo")) >= 2 {
@@ -3030,7 +3034,7 @@ func turnLaunches(t *testing.T, live bool, mode string, before, after []note) (i
 	}
 	if !live {
 		store(before)
-		h.send(name, "alpha", kindTurn, "mode: "+mode+"\nreview", []string{"bravo"})
+		h.send(name, "alpha", kindTurn, "review", []string{"bravo"}, client.Attribute{Key: attrMode, Value: mode})
 		store(after)
 	}
 	cctx, cancel := ctx()
@@ -3054,7 +3058,7 @@ func turnLaunches(t *testing.T, live bool, mode string, before, after []note) (i
 			t.Fatal("bravo boot did not start")
 		}
 		store(before)
-		h.send(name, "alpha", kindTurn, "mode: "+mode+"\nreview", []string{"bravo"})
+		h.send(name, "alpha", kindTurn, "review", []string{"bravo"}, client.Attribute{Key: attrMode, Value: mode})
 		store(after)
 		h.release("bravo")
 	}

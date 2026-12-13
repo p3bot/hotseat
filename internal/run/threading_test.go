@@ -48,7 +48,7 @@ func reCommand(kind string, re int64) string {
 
 func TestFindingWithReBelongsOnlyToTheOpenSetItNames(t *testing.T) {
 	l := ledgerOf(tx(
-		msg("a", kindTurn, "mode: parallel\nfirst", "b"),               // 1
+		with(msg("a", kindTurn, "first", "b"), parallel),               // 1
 		withSeqRe(msg("b", kindFinding, "names its turn", abc...), 1),  // 2
 		withSeqRe(msg("b", kindFinding, "names a finding", abc...), 2), // 3
 		msg("b", kindFinding, "no re in the window", abc...),           // 4
@@ -59,9 +59,9 @@ func TestFindingWithReBelongsOnlyToTheOpenSetItNames(t *testing.T) {
 	}
 	// A set has closed once it has a set record.
 	closed := ledgerOf(tx(
-		msg("a", kindTurn, "mode: parallel\nfirst", "b"),                    // 1
+		with(msg("a", kindTurn, "first", "b"), parallel),                    // 1
 		msg("b", kindSay, "clean", "a"),                                     // 2
-		msg("a", kindTurn, "mode: parallel\nsecond", "b"),                   // 3
+		with(msg("a", kindTurn, "second", "b"), parallel),                   // 3
 		withSeqRe(msg("b", kindFinding, "names the closed set", abc...), 1), // 4
 		withSeqRe(msg("b", kindFinding, "names the open set", abc...), 3),   // 5
 		msg("b", kindFinding, "no re", abc...),                              // 6
@@ -73,7 +73,7 @@ func TestFindingWithReBelongsOnlyToTheOpenSetItNames(t *testing.T) {
 
 func TestFixedNamingAnotherMessageIsNotCreditedToTheSettle(t *testing.T) {
 	transcript := []client.Message{
-		msg("a", kindTurn, "mode: parallel\nreview", "b"),  // 1
+		with(msg("a", kindTurn, "review", "b"), parallel),  // 1
 		msg("b", kindFinding, "foo", abc...),               // 2
 		withSeqRe(msg("b", kindFixed, "wrong", abc...), 1), // 3
 	}
@@ -97,7 +97,7 @@ func TestEveryPromptGivesTheExactReAndACorrectReChangesNothing(t *testing.T) {
 	h.review("alpha", "alpha", "bravo", "charlie")
 	h.script("alpha",
 		on(promptTurn, r(kindSay, "alpha")),
-		on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "$lines:findings", Re: "$re"}),
+		on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "report", Attributes: ownGroups, Re: "$re"}),
 		on(promptDiscussion, r(kindAgree, abcRoster...)),
 		on(promptDiscussion, r(kindAgree, abcRoster...)),
 		on(promptFollow, says(kindDone, "owner")),
@@ -129,7 +129,7 @@ func TestEveryPromptGivesTheExactReAndACorrectReChangesNothing(t *testing.T) {
 			t.Fatalf("turn prompt %q", c.Stdin)
 		}
 	}
-	if a := h.launchesWith("alpha", promptAggregate); len(a) != 1 || !strings.Contains(a[0].Stdin, reCommand(kindAggregate, turn.Seq)) {
+	if a := h.launchesWith("alpha", promptAggregate); len(a) != 1 || !strings.Contains(a[0].Stdin, "--kind "+kindAggregate+" --re "+seqOf(turn)+" --attr \"group=") {
 		t.Fatalf("aggregate prompts %+v", a)
 	}
 	if c := h.launchesWith("charlie", promptDiscussion); len(c) != 2 ||
@@ -217,7 +217,7 @@ func TestFindingWhoseReNamesAClosedSetsTurnIsBad(t *testing.T) {
 		on("second", withRe(says(kindFinding, "alpha", "bravo"), "2"), withRe(says(kindSay, "alpha"), "$re")),
 	)
 	h.script("alpha",
-		stepFile{On: promptFollow, Send: []messageFile{{Kind: kindTurn, To: []string{"bravo"}, Body: "mode: serial\nsecond"}}},
+		stepFile{On: promptFollow, Send: []messageFile{{Kind: kindTurn, To: []string{"bravo"}, Body: "second", Attributes: []client.Attribute{serial}}}},
 		on(promptFollow, says(kindDone, "owner")),
 	)
 	res, name := h.play(h.team("alpha", "alpha", "bravo"))
@@ -284,7 +284,7 @@ func TestContinueLaunchesARecipientWhoseStoredSayNamesAnotherMessage(t *testing.
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
 			h.keptMembers(abcRoster...)
-			turn := h.send("kept", "alpha", kindTurn, "mode: parallel\nreview", []string{"bravo"})
+			turn := h.send("kept", "alpha", kindTurn, "review", []string{"bravo"}, parallel)
 			re := int64(1)
 			if tc.atTurn {
 				re = turn.Seq
@@ -405,7 +405,7 @@ func (h *harness) keptRejectedTurn(stored bool) client.Message {
 	if stored {
 		h.storedErr("", classBadTurn, bad.Seq, "bad turn/"+seqOf(bad))
 	}
-	h.send("kept", "alpha", kindTurn, "mode: parallel\nreview", []string{"bravo"})
+	h.send("kept", "alpha", kindTurn, "review", []string{"bravo"}, parallel)
 	h.send("kept", "bravo", kindSay, "clean", []string{"alpha"})
 	h.script("alpha", on(promptFollow, says(kindDone, "owner")))
 	return bad
@@ -441,7 +441,7 @@ func TestContinueMeetsAStoredFactErrorAndStoresNoSecondCopy(t *testing.T) {
 		{
 			name: "no reply", class: classNoReply,
 			setup: func(h *harness) string {
-				turn := h.send("kept", "alpha", kindTurn, "mode: parallel\nreview", []string{"bravo", "charlie"})
+				turn := h.send("kept", "alpha", kindTurn, "review", []string{"bravo", "charlie"}, parallel)
 				h.send("kept", "bravo", kindSay, "clean", []string{"alpha"})
 				h.storedErr("charlie", classNoReply, turn.Seq, "no reply/charlie/"+seqOf(turn))
 				h.script("charlie", on(promptTurn))
@@ -451,7 +451,7 @@ func TestContinueMeetsAStoredFactErrorAndStoresNoSecondCopy(t *testing.T) {
 		{
 			name: "bad turn naming a name outside the roster", class: classBadTurn,
 			setup: func(h *harness) string {
-				turn := h.send("kept", "alpha", kindTurn, "mode: parallel\nreview", []string{"bravo", "zulu"})
+				turn := h.send("kept", "alpha", kindTurn, "review", []string{"bravo", "zulu"}, parallel)
 				h.send("kept", "bravo", kindSay, "clean", []string{"alpha"})
 				h.storedErr("zulu", classBadTurn, turn.Seq, "bad turn/zulu/"+seqOf(turn))
 				return errLine("zulu", classBadTurn, turn.Seq)
@@ -460,7 +460,7 @@ func TestContinueMeetsAStoredFactErrorAndStoresNoSecondCopy(t *testing.T) {
 		{
 			name: "bad finding", class: classBadFinding,
 			setup: func(h *harness) string {
-				h.send("kept", "alpha", kindTurn, "mode: parallel\nreview", []string{"bravo"})
+				h.send("kept", "alpha", kindTurn, "review", []string{"bravo"}, parallel)
 				bad := h.send("kept", "charlie", kindFinding, "not mine", abcRoster)
 				h.storedErr("charlie", classBadFinding, bad.Seq, "bad finding/charlie/"+seqOf(bad))
 				h.send("kept", "bravo", kindSay, "clean", []string{"alpha"})
@@ -488,7 +488,7 @@ func TestContinueMeetsAStoredFactErrorAndStoresNoSecondCopy(t *testing.T) {
 func TestRefusedDerivedErrorStopsTheRun(t *testing.T) {
 	h := newHarness(t)
 	h.keptMembers(abcRoster...)
-	h.send("kept", "alpha", kindTurn, "mode: parallel\nreview", []string{"bravo"})
+	h.send("kept", "alpha", kindTurn, "review", []string{"bravo"}, parallel)
 	bad := h.send("kept", "charlie", kindFinding, "not mine", abcRoster)
 	h.send("kept", "bravo", kindSay, "clean", []string{"alpha"})
 	// Another caller took the derived id first with other content.
@@ -530,11 +530,11 @@ func TestUnsettledErrorNamesTheStoppingDoneAndAReplayStoresNoSecondCopy(t *testi
 func TestContinueSkipsAFinishedSetWhoseOnlyFindingIsRejected(t *testing.T) {
 	h := newHarness(t)
 	h.keptMembers(abcRoster...)
-	h.send("kept", "alpha", kindTurn, "mode: parallel\nreview", []string{"bravo", "charlie"})
+	h.send("kept", "alpha", kindTurn, "review", []string{"bravo", "charlie"}, parallel)
 	bad := h.sendRe("kept", "bravo", kindFinding, "names the instructions", abcRoster, 1)
 	h.send("kept", "bravo", kindSay, "found one", []string{"alpha"})
 	h.send("kept", "charlie", kindSay, "clean", []string{"alpha"})
-	next := h.send("kept", "alpha", kindTurn, "mode: serial\nnext", []string{"bravo"})
+	next := h.send("kept", "alpha", kindTurn, "next", []string{"bravo"}, serial)
 	h.script("bravo", on("next", says(kindSay, "alpha")))
 	h.script("alpha", on(promptFollow, says(kindDone, "owner")))
 	res := h.playKept()

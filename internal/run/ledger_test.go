@@ -25,6 +25,19 @@ func msg(from, kind, body string, to ...string) client.Message {
 	return client.Message{From: from, Kind: kind, Body: body, To: to}
 }
 
+func with(m client.Message, attrs ...client.Attribute) client.Message {
+	m.Attributes = attrs
+	return m
+}
+
+func groups(values ...string) []client.Attribute {
+	out := make([]client.Attribute, len(values))
+	for i, v := range values {
+		out[i] = client.Attribute{Key: attrGroup, Value: v}
+	}
+	return out
+}
+
 var abc = []string{"a", "b", "c"}
 
 func selfTargets() map[string]string {
@@ -68,13 +81,13 @@ func fixRec(s client.Settle, fixed int64) client.Fix {
 
 func TestClosedSetsFindingsAreItsRecordsAndAnOpenSetsComeFromItsWindow(t *testing.T) {
 	msgs := tx(
-		msg("b", kindFinding, "before any set", abc...),        // 1
-		msg("a", kindTurn, "mode: parallel\nreview", "a", "b"), // 2
-		msg("b", kindFinding, "in window", abc...),             // 3
-		msg("c", kindFinding, "not a recipient", abc...),       // 4
-		msg("b", kindFinding, "after the set record", abc...),  // 5
-		msg("a", kindTurn, "bad mode", "b"),                    // 6
-		msg("b", kindFinding, "after a bad turn", abc...),      // 7
+		msg("b", kindFinding, "before any set", abc...),         // 1
+		with(msg("a", kindTurn, "review", "a", "b"), parallel),  // 2
+		msg("b", kindFinding, "in window", abc...),              // 3
+		msg("c", kindFinding, "not a recipient", abc...),        // 4
+		msg("b", kindFinding, "after the set record", abc...),   // 5
+		msg("a", kindTurn, "mode: parallel\nno attribute", "b"), // 6
+		msg("b", kindFinding, "after a bad turn", abc...),       // 7
 	)
 	open := ledgerOf(msgs, records{})
 	// The seat's later turn ends the open set, even with a mode run rejects.
@@ -94,8 +107,8 @@ func TestClosedSetsFindingsAreItsRecordsAndAnOpenSetsComeFromItsWindow(t *testin
 
 func TestFindingInTwoOpenWindowsBelongsToTheFirstSet(t *testing.T) {
 	msgs := tx(
-		msg("a", kindTurn, "mode: parallel\nr", "b", "c"), // 1
-		msg("b", kindTurn, "mode: serial\nq", "c"),        // 2
+		with(msg("a", kindTurn, "r", "b", "c"), parallel), // 1
+		with(msg("b", kindTurn, "q", "c"), serial),        // 2
 		msg("c", kindFinding, "f", abc...),                // 3
 		withSeqRe(msg("c", kindFixed, "done", abc...), 3), // 4
 		msg("c", kindFinding, "g", abc...),                // 5
@@ -120,8 +133,8 @@ func TestFindingInTwoOpenWindowsBelongsToTheFirstSet(t *testing.T) {
 
 func TestFindingDuringAnotherSetsDiscussionsOpensNothing(t *testing.T) {
 	msgs := tx(
-		msg("a", kindTurn, "mode: parallel\nr", "b", "c"), // 1
-		msg("b", kindTurn, "mode: serial\nq", "c"),        // 2
+		with(msg("a", kindTurn, "r", "b", "c"), parallel), // 1
+		with(msg("b", kindTurn, "q", "c"), serial),        // 2
 		msg("c", kindFinding, "f", abc...),                // 3
 		msg("c", kindFinding, "in a discussion", abc...),  // 4
 		msg("c", kindFinding, "before the fix", abc...),   // 5
@@ -146,8 +159,8 @@ func TestFindingDuringAnotherSetsDiscussionsOpensNothing(t *testing.T) {
 	}
 	// A set with two findings and no grouping has closed and its discussions have not opened, so they have not ended.
 	ungrouped := ledgerOf(tx(
-		msg("a", kindTurn, "mode: parallel\nr", "b", "c"), // 1
-		msg("b", kindTurn, "mode: serial\nq", "c"),        // 2
+		with(msg("a", kindTurn, "r", "b", "c"), parallel), // 1
+		with(msg("b", kindTurn, "q", "c"), serial),        // 2
 		msg("c", kindFinding, "f", abc...),                // 3
 		msg("c", kindFinding, "g", abc...),                // 4
 		msg("c", kindFinding, "before the grouping", abc...),
@@ -158,13 +171,13 @@ func TestFindingDuringAnotherSetsDiscussionsOpensNothing(t *testing.T) {
 }
 
 func TestSetWithNoFindingsOpensAndEndsItsDiscussionsAtItsSetRecord(t *testing.T) {
-	turn := msg("a", kindTurn, "mode: parallel\nr", "b")
+	turn := with(msg("a", kindTurn, "r", "b"), parallel)
 	turn.Seq = 1
 	msgs := tx(
 		turn,                                  // 1
 		msg("b", kindSay, "clean", "a"),       // 2
 		msg("b", kindFinding, "late", abc...), // 3
-		msg("a", kindTurn, "mode: serial\nnext", "b"), // 4
+		with(msg("a", kindTurn, "next", "b"), serial), // 4
 		msg("b", kindFinding, "next", abc...),         // 5
 	)
 	recs := records{sets: []client.Set{setRec(1, 2)}}
@@ -188,7 +201,7 @@ func TestSetWithNoFindingsOpensAndEndsItsDiscussionsAtItsSetRecord(t *testing.T)
 
 func TestOpenSetEndsAtItsTargetsNextTurnOrDone(t *testing.T) {
 	l := ledgerOf(tx(
-		msg("a", kindTurn, "mode: parallel\nr", "b"), // 1
+		with(msg("a", kindTurn, "r", "b"), parallel), // 1
 		msg("b", kindFinding, "inside", abc...),      // 2
 		msg("a", kindDone, "early", "owner"),         // 3
 		msg("b", kindFinding, "after done", abc...),  // 4
@@ -197,7 +210,7 @@ func TestOpenSetEndsAtItsTargetsNextTurnOrDone(t *testing.T) {
 		t.Fatalf("valid %v", got)
 	}
 	open := newLedger(tx(
-		msg("b", kindTurn, "mode: parallel\nr", "c"),
+		with(msg("b", kindTurn, "r", "c"), parallel),
 		msg("c", kindFinding, "f", abc...),
 	), records{}, abc, map[string]string{}, seatA)
 	if got := seqs(open.findings()); slices.Compare(got, []int64{2}) != 0 {
@@ -207,7 +220,7 @@ func TestOpenSetEndsAtItsTargetsNextTurnOrDone(t *testing.T) {
 
 func TestUnresolvedNamesUnsettledAndUnfixedFindings(t *testing.T) {
 	msgs := tx(
-		msg("a", kindTurn, "mode: parallel\nr", "a", "b", "c"), // 1
+		with(msg("a", kindTurn, "r", "a", "b", "c"), parallel), // 1
 		msg("a", kindFinding, "f1", abc...),                    // 2
 		msg("b", kindFinding, "f2", abc...),                    // 3
 		msg("c", kindFinding, "f3", abc...),                    // 4
@@ -242,7 +255,7 @@ func TestUnresolvedNamesUnsettledAndUnfixedFindings(t *testing.T) {
 
 func TestStopBeforeASetRecordReadsTheOpenSetFromItsWindow(t *testing.T) {
 	msgs := tx(
-		msg("a", kindTurn, "mode: parallel\nr", "b"), // 1
+		with(msg("a", kindTurn, "r", "b"), parallel), // 1
 		msg("b", kindFinding, "f", abc...),           // 2
 		msg("a", kindDone, "early", "owner"),         // 3
 	)
@@ -265,7 +278,7 @@ func TestStopBeforeASetRecordReadsTheOpenSetFromItsWindow(t *testing.T) {
 
 func TestOnlyACreditableFixedFixesASettledChangeWithNoFixRecord(t *testing.T) {
 	base := []client.Message{
-		msg("a", kindTurn, "mode: parallel\nr", "b", "c"), // 1
+		with(msg("a", kindTurn, "r", "b", "c"), parallel), // 1
 		msg("b", kindFinding, "f", abc...),                // 2
 		msg("c", kindAgree, "yes", abc...),                // 3
 	}
@@ -314,9 +327,9 @@ func TestOnlyACreditableFixedFixesASettledChangeWithNoFixRecord(t *testing.T) {
 
 func TestFollowUpCountsOnlyATurnAfterTheDiscussionsEnded(t *testing.T) {
 	base := []client.Message{
-		msg("a", kindTurn, "mode: parallel\nr", "b", "c"),          // 1
+		with(msg("a", kindTurn, "r", "b", "c"), parallel),          // 1
 		msg("b", kindFinding, "f", abc...),                         // 2
-		msg("a", kindTurn, "mode: serial\nposted in a stall", "c"), // 3
+		with(msg("a", kindTurn, "posted in a stall", "c"), serial), // 3
 		withSeqRe(msg("b", kindFixed, "x", abc...), 2),             // 4
 	}
 	turn := base[0]
@@ -353,11 +366,11 @@ func TestFollowUpCountsOnlyATurnAfterTheDiscussionsEnded(t *testing.T) {
 
 func TestMarkerAndAnnouncementMessagesAreNotState(t *testing.T) {
 	l := ledgerOf(tx(
-		msg("a", kindTurn, "mode: parallel\nr", "b"), // 1
+		with(msg("a", kindTurn, "r", "b"), parallel), // 1
 		msg("b", kindFinding, "f", abc...),           // 2
 		msg("run", "discuss", "1"),                   // 3
 		msg("run", "issues", "1\n2"),                 // 4
-		withSeqRe(msg("run", kindSettled, "settled finding 2: finding by b, fix follows", "owner"), 2), // 5
+		withSeqRe(msg("run", kindSettled, `Settled "f" (finding 2): finding by b agreed, fix follows.`, "owner"), 2), // 5
 		msg("run", "halted", "2"), // 6
 	), records{})
 	if l.recorded(1) || l.isGrouped(1) {
@@ -373,18 +386,18 @@ func TestMarkerAndAnnouncementMessagesAreNotState(t *testing.T) {
 
 func TestDiscussionStartsAfterTheSetsEarlierFindingsAndItsAsksEndAtItsRecords(t *testing.T) {
 	msgs := tx(
-		msg("a", kindTurn, "mode: parallel\nr", "b", "c"), // 1
-		msg("b", kindFinding, "f", abc...),                // 2
-		msg("c", kindFinding, "g", abc...),                // 3
-		msg("c", kindAsk, "before the grouping", "owner"), // 4
-		msg("a", kindAggregate, "2\n3", abc...),           // 5
-		msg("c", kindAsk, "about f", "owner"),             // 6
-		msg("c", kindAgree, "yes", abc...),                // 7
-		msg("a", kindAsk, "during the fix", "owner"),      // 8
-		withSeqRe(msg("b", kindFixed, "done", abc...), 2), // 9
-		msg("a", kindAsk, "about g", "owner"),             // 10
-		msg("owner", kindAsk, "not a member", "a"),        // 11
-		msg("a", kindAsk, "in the report", "owner"),       // 12
+		with(msg("a", kindTurn, "r", "b", "c"), parallel),                    // 1
+		msg("b", kindFinding, "f", abc...),                                   // 2
+		msg("c", kindFinding, "g", abc...),                                   // 3
+		msg("c", kindAsk, "before the grouping", "owner"),                    // 4
+		with(msg("a", kindAggregate, "report", abc...), groups("2", "3")...), // 5
+		msg("c", kindAsk, "about f", "owner"),                                // 6
+		msg("c", kindAgree, "yes", abc...),                                   // 7
+		msg("a", kindAsk, "during the fix", "owner"),                         // 8
+		withSeqRe(msg("b", kindFixed, "done", abc...), 2),                    // 9
+		msg("a", kindAsk, "about g", "owner"),                                // 10
+		msg("owner", kindAsk, "not a member", "a"),                           // 11
+		msg("a", kindAsk, "in the report", "owner"),                          // 12
 	)
 	s := settleRec(2, 2, kindFinding, 7)
 	l := ledgerOf(msgs, records{
@@ -408,38 +421,41 @@ func TestDiscussionStartsAfterTheSetsEarlierFindingsAndItsAsksEndAtItsRecords(t 
 	}
 }
 
-func TestAggregateRequiresEveryFindingOnExactlyOneLine(t *testing.T) {
+func TestAggregateRequiresEveryFindingInExactlyOneGroup(t *testing.T) {
 	findings := []int64{3, 4, 5}
 	for _, tc := range []struct {
-		name string
-		body string
-		want [][]int64
+		name   string
+		groups []client.Attribute
+		want   [][]int64
 	}{
-		{"each alone", "3\n4\n5", [][]int64{{3}, {4}, {5}}},
-		{"kept first, groups by kept seq, duplicates sorted", "5 4\n3\n", [][]int64{{3}, {5, 4}}},
-		{"duplicates sorted after the kept finding", "4 5 3", [][]int64{{4, 3, 5}}},
-		{"missing finding", "3 4", nil},
-		{"finding twice", "3 4\n4 5", nil},
-		{"not a finding of the set", "3 4 5 6", nil},
-		{"empty line", "3\n\n4 5", nil},
-		{"not a seq", "3 x\n4 5", nil},
-		{"empty body", "", nil},
+		{"each alone", groups("3", "4", "5"), [][]int64{{3}, {4}, {5}}},
+		{"kept first, groups by kept seq, duplicates sorted", groups("5 4", "3"), [][]int64{{3}, {5, 4}}},
+		{"duplicates sorted after the kept finding", groups("4 5 3"), [][]int64{{4, 3, 5}}},
+		{"missing finding", groups("3 4"), nil},
+		{"finding twice", groups("3 4", "4 5"), nil},
+		{"not a finding of the set", groups("3 4 5 6"), nil},
+		{"blank group", groups("3", " ", "4 5"), nil},
+		{"not a seq", groups("3 x", "4 5"), nil},
+		{"not a positive seq", groups("3", "4 5", "0"), nil},
+		{"no group", nil, nil},
+		{"another key", []client.Attribute{{Key: "issue", Value: "3 4 5"}}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := aggregate(tc.body, findings)
+			// The body names every finding alone, so a reading of it would not give the wanted groups.
+			got, ok := aggregate(with(msg("a", kindAggregate, "3\n4\n5"), tc.groups...), findings)
 			if ok != (tc.want != nil) || !slices.EqualFunc(got, tc.want, slices.Equal) {
-				t.Fatalf("aggregate %q = %v %v, want %v", tc.body, got, ok, tc.want)
+				t.Fatalf("aggregate %v = %v %v, want %v", tc.groups, got, ok, tc.want)
 			}
 		})
 	}
 }
 
 func TestGroupingDropsAreEachDuplicateAndTheFindingThatKeptItsIssue(t *testing.T) {
-	groups, ok := aggregate("5 4\n3", []int64{3, 4, 5})
+	issues, ok := aggregate(with(msg("a", kindAggregate, "report"), groups("5 4", "3")...), []int64{3, 4, 5})
 	if !ok {
 		t.Fatal("aggregate refused")
 	}
-	if got := drops(groups); !slices.Equal(got, []client.Drop{{Finding: 4, Kept: 5}}) {
+	if got := drops(issues); !slices.Equal(got, []client.Drop{{Finding: 4, Kept: 5}}) {
 		t.Fatalf("drops %v", got)
 	}
 	if got := drops(singles([]int64{3, 4})); len(got) != 0 {
@@ -449,12 +465,12 @@ func TestGroupingDropsAreEachDuplicateAndTheFindingThatKeptItsIssue(t *testing.T
 
 func TestDroppedFindingIsNeitherDiscussedNorUnresolved(t *testing.T) {
 	l := ledgerOf(tx(
-		msg("a", kindTurn, "mode: parallel\nr", "a", "b", "c"), // 1
-		msg("b", kindFinding, "narrow", abc...),                // 2
-		msg("c", kindFinding, "wide", abc...),                  // 3
-		msg("a", kindFinding, "other", abc...),                 // 4
-		msg("a", kindAggregate, "3 2\n4", abc...),              // 5
-		msg("b", kindAgree, "yes", abc...),                     // 6
+		with(msg("a", kindTurn, "r", "a", "b", "c"), parallel),                 // 1
+		msg("b", kindFinding, "narrow", abc...),                                // 2
+		msg("c", kindFinding, "wide", abc...),                                  // 3
+		msg("a", kindFinding, "other", abc...),                                 // 4
+		with(msg("a", kindAggregate, "report", abc...), groups("3 2", "4")...), // 5
+		msg("b", kindAgree, "yes", abc...),                                     // 6
 	), records{
 		sets:      []client.Set{setRec(1, 4, 2, 3, 4)},
 		groupings: []client.Grouping{groupingRec(1, 5, client.Drop{Finding: 2, Kept: 3})},
@@ -480,7 +496,7 @@ func TestDroppedFindingIsNeitherDiscussedNorUnresolved(t *testing.T) {
 
 func TestSetAggregatesOnlyWithTwoRecordedFindingsAndNoGrouping(t *testing.T) {
 	msgs := tx(
-		msg("a", kindTurn, "mode: parallel\nr", "b", "c"), // 1
+		with(msg("a", kindTurn, "r", "b", "c"), parallel), // 1
 		msg("b", kindFinding, "f", abc...),                // 2
 		msg("c", kindFinding, "g", abc...),                // 3
 	)
@@ -504,7 +520,7 @@ func TestSetAggregatesOnlyWithTwoRecordedFindingsAndNoGrouping(t *testing.T) {
 
 func TestRecipientIsUnansweredWithoutASayOrFindingToTheTurnSender(t *testing.T) {
 	l := ledgerOf(tx(
-		msg("a", kindTurn, "mode: parallel\nr", "a", "b", "c", "x"), // 1
+		with(msg("a", kindTurn, "r", "a", "b", "c", "x"), parallel), // 1
 		msg("a", kindSay, "verdicts", "a"),                          // 2
 		msg("b", kindSay, "to all", "all"),                          // 3
 		msg("c", kindFinding, "f", abc...),                          // 4
@@ -538,7 +554,7 @@ func TestAnnouncementRefusesAProposalMissingFromTheTranscript(t *testing.T) {
 
 func TestUnderWayIsTheFirstUnresolvedStartedFindingAndNoneOnceAHaltNamesIt(t *testing.T) {
 	base := tx(
-		msg("a", kindTurn, "mode: parallel\nreview", "b", "c"),
+		with(msg("a", kindTurn, "review", "b", "c"), parallel),
 		msg("b", kindFinding, "one", abc...),
 		msg("c", kindFinding, "two", abc...),
 		msg("b", kindSay, "found", "a"),

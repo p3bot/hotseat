@@ -220,7 +220,7 @@ func TestContinueThatFindsTooFewLiveMembersStops(t *testing.T) {
 	launched, timedOut := statusLaunched, statusTimedOut
 	h.setMember("kept", "bravo", launched, nil)
 	h.setMember("kept", "bravo", timedOut, nil)
-	h.send("kept", "alpha", "turn", "mode: parallel\nreview", []string{"alpha"})
+	h.send("kept", "alpha", "turn", "review", []string{"alpha"}, parallel)
 	out, stderr, err := h.runBounded(h.continueKept())
 	if err == nil || !strings.Contains(err.Error(), classBelowMinimum) {
 		t.Fatalf("err %v", err)
@@ -271,14 +271,14 @@ func TestMemberLostBelowMinimumLetsTheOtherFinishAndStops(t *testing.T) {
 	h.awaitStatus(name, "alpha", statusExited)
 	h.awaitStatus(name, "bravo", statusExited)
 	h.hold("bravo")
-	h.send(name, "alpha", "turn", "mode: parallel\nreview", []string{"alpha", "bravo"})
+	h.send(name, "alpha", "turn", "review", []string{"alpha", "bravo"}, parallel)
 	h.awaitStatus(name, "bravo", statusRunning)
 	h.awaitBody(name, classBelowMinimum)
 	if got := h.memberStatus(name, "alpha"); got != statusTimedOut {
 		t.Fatalf("alpha %s", got)
 	}
 	// A turn from the finishing member during the stop launches nothing and stops nobody.
-	h.send(name, "bravo", "turn", "mode: serial\nnext", []string{"alpha", "bravo"})
+	h.send(name, "bravo", "turn", "next", []string{"alpha", "bravo"}, serial)
 	time.Sleep(500 * time.Millisecond)
 	h.stillRunning(ch)
 	if got := h.memberStatus(name, "bravo"); got != statusRunning {
@@ -328,7 +328,7 @@ func TestStoppingDoneDuringTheMinimumStopCloses(t *testing.T) {
 		h.awaitStatus(name, n, statusExited)
 	}
 	h.hold("bravo")
-	h.send(name, "alpha", "turn", "mode: parallel\nreview", []string{"bravo", "charlie"})
+	h.send(name, "alpha", "turn", "review", []string{"bravo", "charlie"}, parallel)
 	h.awaitStatus(name, "bravo", statusRunning)
 	h.awaitBody(name, classBelowMinimum)
 	h.send(name, "alpha", "done", "finished", nil)
@@ -364,7 +364,7 @@ func TestDoneThatStopsRunningMembersSendsNoBelowMinimum(t *testing.T) {
 	h.awaitStatus(name, "bravo", statusExited)
 	h.hold("alpha")
 	h.hold("bravo")
-	h.send(name, "alpha", "turn", "mode: parallel\nreview", []string{"alpha", "bravo"})
+	h.send(name, "alpha", "turn", "review", []string{"alpha", "bravo"}, parallel)
 	h.awaitStatus(name, "alpha", statusRunning)
 	h.awaitStatus(name, "bravo", statusRunning)
 	h.send(name, "alpha", "done", "finished", nil)
@@ -434,7 +434,7 @@ func TestLaunchCapStartsNoMoreAndAContinuationLaunchesAgain(t *testing.T) {
 		t.Fatal("closed")
 	}
 
-	h.send(name, "alpha", "turn", "mode: parallel\nreview", []string{"bravo", "charlie"})
+	h.send(name, "alpha", "turn", "review", []string{"bravo", "charlie"}, parallel)
 	next := cfg
 	next.Chat = name
 	next.MaxLaunches = 10
@@ -489,7 +489,7 @@ func TestLaunchCapCountsTurnLaunchesAndWaitsForALeftover(t *testing.T) {
 	h.setMember("kept", "charlie", launched, &live)
 	n, s := "charlie", "sess-charlie"
 	h.setSession("kept", n, s)
-	h.send("kept", "alpha", "turn", "mode: parallel\nreview", []string{"bravo"})
+	h.send("kept", "alpha", "turn", "review", []string{"bravo"}, parallel)
 	cfg := h.continueKept()
 	cfg.MaxLaunches = 1
 	cfg.MaxLaunchesSet = true

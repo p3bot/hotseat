@@ -474,18 +474,18 @@ func (e *engine) bootPrompt(a agent) string {
 	}
 	fmt.Fprintf(&b, "Join with hotseat chat join %s %s.\n", e.name, a.name)
 	b.WriteString("Send the first turn without waiting for anyone else to join.\n")
-	e.openSend(&b, "the turn", a.name, kindTurn, ", then --to and the body.")
+	e.turnSend(&b, a.name)
 	b.WriteString("Then exit.\n")
 	return b.String()
 }
 
-func (e *engine) turnPrompt(name string, msg client.Message, mode, phase string) string {
+func (e *engine) turnPrompt(name string, msg client.Message, mode string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are %s in chat %s.\n", name, e.name)
 	fmt.Fprintf(&b, "cursor: %d\n", msg.Seq-1)
 	fmt.Fprintf(&b, "mode: %s\n", mode)
-	b.WriteString(phase)
-	if phase != "" && !strings.HasSuffix(phase, "\n") {
+	b.WriteString(msg.Body)
+	if msg.Body != "" && !strings.HasSuffix(msg.Body, "\n") {
 		b.WriteByte('\n')
 	}
 	fmt.Fprintf(&b, "Join, send a say addressed at least to %s, and exit.\n", msg.From)
@@ -545,7 +545,7 @@ func (e *engine) handoffPrompt(from, name string) string {
 	fmt.Fprintf(&b, "You are %s in chat %s.\n", name, e.name)
 	fmt.Fprintf(&b, "%s is timed-out. You are the acting seat.\n", from)
 	b.WriteString("When the seat's next step is a turn or a done, send one of them with these lines, not both. While a set is still open, send neither and exit; run launches the follow-up.\n")
-	e.openSend(&b, "the turn", name, kindTurn, ", then --to and the body.")
+	e.turnSend(&b, name)
 	e.openSend(&b, "the done", name, kindDone, " --to owner, then the body.")
 	return b.String()
 }
@@ -561,7 +561,7 @@ func (e *engine) followPrompt(name string, fixed int, noReply []string, dropped 
 		b.WriteString("A member under no reply sent no say or finding for this set. Do not report its verdicts.\n")
 	}
 	b.WriteString("Read what was addressed to you and send the next turn, or a done, if you are the acting seat.\n")
-	e.openSend(&b, "the turn", name, kindTurn, ", then --to and the body.")
+	e.turnSend(&b, name)
 	e.openSend(&b, "the done", name, kindDone, " --to owner, then the body.")
 	return b.String()
 }

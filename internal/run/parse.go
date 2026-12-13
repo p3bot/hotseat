@@ -16,6 +16,15 @@ import (
 	"strings"
 
 	"github.com/p3bot/hotseat/internal/bus"
+	"github.com/p3bot/hotseat/internal/client"
+)
+
+// Attribute keys run reads. The bus knows neither.
+const (
+	// attrMode is a turn's mode, exactly one.
+	attrMode = "mode"
+	// attrGroup is one issue of an aggregate: the kept finding's seq, then each duplicate's.
+	attrGroup = "group"
 )
 
 const (
@@ -199,20 +208,25 @@ func instructionBody(text, seat, ticket string, prompts []string, custom string)
 	return b.String()
 }
 
-func parseMode(body string) (mode, phase string, ok bool) {
-	line, rest, found := strings.Cut(body, "\n")
-	if !found {
-		line = body
-		rest = ""
+// attrValues are the values of m's attributes named key, in the order sent.
+func attrValues(m client.Message, key string) []string {
+	var out []string
+	for _, a := range m.Attributes {
+		if a.Key == key {
+			out = append(out, a.Value)
+		}
 	}
-	switch strings.TrimSpace(line) {
-	case "mode: " + modeParallel:
-		return modeParallel, rest, true
-	case "mode: " + modeSerial:
-		return modeSerial, rest, true
-	default:
-		return "", "", false
+	return out
+}
+
+// turnMode is the mode of a turn: the value of its one mode attribute. It is false when that attribute is missing,
+// repeated, or not a mode, and run rejects that turn.
+func turnMode(turn client.Message) (string, bool) {
+	v := attrValues(turn, attrMode)
+	if len(v) != 1 || v[0] != modeParallel && v[0] != modeSerial {
+		return "", false
 	}
+	return v[0], true
 }
 
 // locatorKeys reads one object key per line.

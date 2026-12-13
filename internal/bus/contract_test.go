@@ -127,7 +127,7 @@ func TestNamedWaitWithKindsReturnsTheSpan(t *testing.T) {
 	create(t, base, "job")
 	sendKind(t, base, "alice", "say", []string{"carol"}, "side", "1")
 	sendKind(t, base, "alice", "say", []string{"bob"}, "earlier", "2")
-	sendKind(t, base, "alice", "turn", []string{"bob"}, "mode: parallel\nphase", "3")
+	sendKind(t, base, "alice", "turn", []string{"bob"}, "phase", "3")
 	filtered := mustPost(t, base, PathWait, map[string]any{
 		"chat": "job", "cursor": 0, "name": "bob", "kinds": []string{"turn"}, "deadline": "0s",
 	})
@@ -149,7 +149,7 @@ func TestUnnamedWaitWithKindsReturnsOnlyTheMatch(t *testing.T) {
 	base, _, _, _ := startServer(t, Options{})
 	create(t, base, "job")
 	sendKind(t, base, "alice", "say", []string{"bob"}, "earlier", "1")
-	sendKind(t, base, "alice", "turn", []string{"bob"}, "mode: parallel\nphase", "2")
+	sendKind(t, base, "alice", "turn", []string{"bob"}, "phase", "2")
 	res := mustPost(t, base, PathWait, map[string]any{
 		"chat": "job", "cursor": 0, "kinds": []string{"turn"}, "deadline": "0s",
 	})

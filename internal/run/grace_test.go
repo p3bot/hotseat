@@ -159,7 +159,7 @@ func TestMemberDueAfterTheDoneSenderInASerialTurnIsNotLaunched(t *testing.T) {
 		h.awaitStatus(name, n, statusExited)
 	}
 	h.hold("alpha")
-	h.send(name, "charlie", "turn", "mode: serial\nreview", []string{"alpha", "bravo"})
+	h.send(name, "charlie", "turn", "review", []string{"alpha", "bravo"}, serial)
 	h.awaitStatus(name, "alpha", statusRunning)
 	h.send(name, "alpha", "done", "finished", nil)
 	time.Sleep(500 * time.Millisecond)
@@ -203,7 +203,7 @@ func TestOtherRunningMemberIsStoppedWithoutWaitingForTheDoneSender(t *testing.T)
 	}
 	h.hold("alpha")
 	h.hold("bravo")
-	h.send(name, "charlie", "turn", "mode: parallel\nreview", []string{"alpha", "bravo"})
+	h.send(name, "charlie", "turn", "review", []string{"alpha", "bravo"}, parallel)
 	h.awaitStatus(name, "alpha", statusRunning)
 	h.awaitStatus(name, "bravo", statusRunning)
 	h.send(name, "alpha", "done", "finished", nil)
@@ -433,7 +433,7 @@ func TestLaunchThatFindsTheRunClosingStartsNothing(t *testing.T) {
 		// The answer check reads the transcript on the cancelled run context, so the closing rule must come first.
 		{"turn", func(e *engine) error {
 			turn := client.Message{Seq: 1, From: "alpha", Kind: kindTurn, To: []string{"bravo"}}
-			return e.launchForTurn("bravo", turn, e.turnPrompt("bravo", turn, modeSerial, ""))
+			return e.launchForTurn("bravo", turn, e.turnPrompt("bravo", turn, modeSerial))
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

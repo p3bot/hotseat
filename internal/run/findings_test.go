@@ -37,6 +37,18 @@ const (
 	promptAggregate  = "This is an aggregate launch"
 )
 
+// reviewBody is the body of the turn review posts. It opens with a heading, as a seat's turn does.
+const reviewBody = "## Phase 1: review\nlook"
+
+var (
+	parallel = client.Attribute{Key: attrMode, Value: modeParallel}
+	serial   = client.Attribute{Key: attrMode, Value: modeSerial}
+	// oneGroup is a scripted aggregate that makes every finding one issue.
+	oneGroup = []client.Attribute{{Key: attrGroup, Value: "$line:findings"}}
+	// ownGroups is a scripted aggregate that makes each finding its own issue.
+	ownGroups = []client.Attribute{{Key: attrGroup, Value: "$each:findings"}}
+)
+
 // script appends launch steps for name. Every scripted member joins on each launch.
 func (h *harness) script(name string, steps ...stepFile) {
 	if h.plan.Launch == nil {
@@ -82,7 +94,7 @@ func (h *harness) play(cfg runArgs) (runResult, string) {
 
 // review scripts the seat's boot to post one parallel review turn to names.
 func (h *harness) review(seat string, names ...string) {
-	h.script(seat, stepFile{On: promptBoot, Send: []messageFile{{Kind: kindTurn, To: names, Body: "mode: parallel\nreview"}}})
+	h.script(seat, stepFile{On: promptBoot, Send: []messageFile{{Kind: kindTurn, To: names, Body: reviewBody, Attributes: []client.Attribute{parallel}}}})
 }
 
 func first(msgs []client.Message, from, kind string) client.Message {
@@ -214,9 +226,9 @@ func (h *harness) record(name string, w client.RecordWrite) {
 func settledBy(finding client.Message, kind, proposer string) string {
 	outcome := "fix follows"
 	if kind == kindDismiss {
-		outcome = "no change"
+		outcome = "dismissed"
 	}
-	return "settled finding " + seqOf(finding) + ": " + kind + " by " + proposer + ", " + outcome
+	return `Settled "` + finding.Body + `" (finding ` + seqOf(finding) + "): " + kind + " by " + proposer + " agreed, " + outcome + "."
 }
 
 // wantAnnounced fails unless msgs hold exactly one settled per settle record, from run to owner,
@@ -275,7 +287,7 @@ func TestTwoFindingsAreDiscussedInOrderAndFixedBeforeTheFollowUp(t *testing.T) {
 	h.review("alpha", "alpha", "bravo", "charlie")
 	h.script("alpha",
 		on(promptTurn, says(kindSay, "alpha")),
-		on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "$lines:findings"}),
+		on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "report", Attributes: ownGroups}),
 		on(promptDiscussion, says(kindAgree, abcRoster...)),
 		on(promptDiscussion, says(kindAgree, abcRoster...)),
 		stepFile{On: promptFollow, Send: []messageFile{{Kind: kindDone, To: []string{"owner"}, Body: "outcome: hold\nstub"}}},
@@ -942,7 +954,7 @@ func TestReportLaunchWithNoDoneStopsWithTheChatOpen(t *testing.T) {
 func TestFindingOutsideARunningSetIsReportedAndOpensNothing(t *testing.T) {
 	h := newHarness(t)
 	h.script("alpha",
-		on(promptBoot, says(kindFinding, abcRoster...), messageFile{Kind: kindTurn, To: []string{"bravo"}, Body: "mode: parallel\nreview"}),
+		on(promptBoot, says(kindFinding, abcRoster...), messageFile{Kind: kindTurn, To: []string{"bravo"}, Body: reviewBody, Attributes: []client.Attribute{parallel}}),
 		on(promptFollow, says(kindDone, "owner")),
 	)
 	h.script("bravo", on(promptTurn, says(kindSay, "alpha")))
@@ -954,7 +966,7 @@ func TestFindingOutsideARunningSetIsReportedAndOpensNothing(t *testing.T) {
 	defer cancel()
 	ch := h.goRun(cctx, h.team("alpha", abcRoster...))
 	name := h.waitName()
-	h.awaitBody(name, "mode: parallel")
+	h.awaitBody(name, reviewBody)
 	h.release("charlie")
 	deadline := time.Now().Add(8 * time.Second)
 	for first(h.messages(name), "charlie", kindFinding).Seq == 0 && time.Now().Before(deadline) {
@@ -997,7 +1009,7 @@ func (h *harness) keptMembers(roster ...string) {
 
 // reviewed stores alpha's review turn to bravo and charlie, bravo's finding, and both answers.
 func (h *harness) reviewed() (turn, finding client.Message) {
-	turn = h.send("kept", "alpha", kindTurn, "mode: parallel\nreview", []string{"bravo", "charlie"})
+	turn = h.send("kept", "alpha", kindTurn, "review", []string{"bravo", "charlie"}, parallel)
 	finding = h.send("kept", "bravo", kindFinding, "foo", abcRoster)
 	h.send("kept", "bravo", kindSay, "found one", []string{"alpha"})
 	h.send("kept", "charlie", kindSay, "clean", []string{"alpha"})
@@ -1044,7 +1056,7 @@ func TestContinueBeforeTheSetRecordFinishesTheSetBeforeTheSeatsLaterTurn(t *test
 	h := newHarness(t)
 	h.keptMembers(abcRoster...)
 	turn, _ := h.reviewed()
-	h.send("kept", "alpha", kindTurn, "mode: serial\nlater", []string{"charlie"})
+	h.send("kept", "alpha", kindTurn, "later", []string{"charlie"}, serial)
 	finishes(h)
 	res := h.playKept()
 	if res.err != nil || res.out.outcome() != "done" {
@@ -1067,9 +1079,9 @@ func TestContinueBeforeTheSetRecordFinishesTheSetBeforeTheSeatsLaterTurn(t *test
 func TestContinueWithoutRecordsOrFindingsSkipsAnAnsweredTurn(t *testing.T) {
 	h := newHarness(t)
 	h.keptMembers(abcRoster...)
-	h.send("kept", "alpha", kindTurn, "mode: parallel\nreview", []string{"bravo"})
+	h.send("kept", "alpha", kindTurn, "review", []string{"bravo"}, parallel)
 	h.send("kept", "bravo", kindSay, "clean", []string{"alpha"})
-	next := h.send("kept", "alpha", kindTurn, "mode: serial\nnext", []string{"bravo"})
+	next := h.send("kept", "alpha", kindTurn, "next", []string{"bravo"}, serial)
 	h.script("bravo", on("next", says(kindSay, "alpha")))
 	h.script("alpha", on(promptFollow, says(kindDone, "owner")))
 	res := h.playKept()
@@ -1091,7 +1103,7 @@ func TestContinueMidDiscussionRestartsTheOpenFindingAndItsFollowUp(t *testing.T)
 	h.closed(turn, f)
 	h.send("kept", "charlie", kindAgree, "yes", abcRoster)
 	// A turn posted in a stall launch is stored before the discussions end, so it is not the follow-up.
-	h.send("kept", "alpha", kindTurn, "mode: serial\nlater", []string{"charlie"})
+	h.send("kept", "alpha", kindTurn, "later", []string{"charlie"}, serial)
 	finishes(h)
 	res := h.playKept()
 	if res.err != nil || res.out.outcome() != "done" {
@@ -1171,7 +1183,7 @@ func TestSettleAndHaltNameOnlyAKeptFindingOfAGroupedSet(t *testing.T) {
 			h.review("alpha", "bravo", "charlie")
 			h.script("bravo", on(promptTurn, says(kindFinding, abcRoster...), says(kindFinding, abcRoster...), says(kindSay, "alpha")))
 			h.script("charlie", on(promptTurn, says(kindSay, "alpha")))
-			h.script("alpha", on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "$line:findings"}))
+			h.script("alpha", on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "report", Attributes: oneGroup}))
 			cfg := h.team("alpha", abcRoster...)
 			if halt {
 				h.script("charlie", on(promptDiscussion, says(kindObject, abcRoster...)))
@@ -1246,7 +1258,7 @@ func TestFixIsWrittenOnlyForASettleThatIsNotADismiss(t *testing.T) {
 func TestContinueAfterANoReplyErrorBeforeTheSetRecordStoresNoSecondError(t *testing.T) {
 	h := newHarness(t)
 	h.keptMembers(abcRoster...)
-	turn := h.send("kept", "alpha", kindTurn, "mode: parallel\nreview", []string{"bravo", "charlie"})
+	turn := h.send("kept", "alpha", kindTurn, "review", []string{"bravo", "charlie"}, parallel)
 	h.send("kept", "bravo", kindSay, "clean", []string{"alpha"})
 	h.storedErr("charlie", classNoReply, turn.Seq, factTx(classNoReply, "charlie", seqOf(turn)))
 	h.script("charlie", on(promptTurn))
@@ -1427,7 +1439,7 @@ func TestContinueOfANamesOnlyRosterWritesNoRecordAndAnnouncesNothing(t *testing.
 func TestContinueJudgesAStrayFromATurnLaunchedWhileALeftoverRuns(t *testing.T) {
 	h := newHarness(t)
 	h.keptMembers(abcRoster...)
-	h.send("kept", "alpha", kindTurn, "mode: serial\ncheck", []string{"charlie"})
+	h.send("kept", "alpha", kindTurn, "check", []string{"charlie"}, serial)
 	stop := h.leftover("alpha")
 	h.script("charlie", on(promptTurn, says(kindAgree, abcRoster...), says(kindSay, "alpha")))
 	h.script("alpha", on(promptFollow, says(kindDone, "owner")))
@@ -1493,7 +1505,7 @@ func TestContinueDoesNotReportAStoredBadFindingAgain(t *testing.T) {
 		t.Run(fmt.Sprintf("stored %v", stored), func(t *testing.T) {
 			h := newHarness(t)
 			h.keptMembers(abcRoster...)
-			h.send("kept", "alpha", kindTurn, "mode: parallel\nreview", []string{"bravo"})
+			h.send("kept", "alpha", kindTurn, "review", []string{"bravo"}, parallel)
 			bad := h.send("kept", "charlie", kindFinding, "not mine", abcRoster)
 			if stored {
 				h.storedErr("charlie", classBadFinding, bad.Seq, "bad finding/charlie/"+seqOf(bad))
@@ -1684,9 +1696,9 @@ func TestLedgerBuildReadsOnlyNewMessagesAndTheMemberRowsOnce(t *testing.T) {
 	if res := h.setMember("kept", "alpha", statusTimedOut, nil); res.Outcome != bus.OutcomeOK {
 		t.Fatal(res.Reason)
 	}
-	h.send("kept", "alpha", kindTurn, "mode: serial\nfirst", []string{"bravo"})
-	h.send("kept", "owner", kindTurn, "mode: serial\nsecond", []string{"bravo"})
-	h.send("kept", "charlie", kindTurn, "mode: serial\nthird", []string{"bravo"})
+	h.send("kept", "alpha", kindTurn, "first", []string{"bravo"}, serial)
+	h.send("kept", "owner", kindTurn, "second", []string{"bravo"}, serial)
+	h.send("kept", "charlie", kindTurn, "third", []string{"bravo"}, serial)
 	var mu sync.Mutex
 	var cursors []int64
 	members := 0
@@ -1730,7 +1742,7 @@ func TestLedgerBuildReadsOnlyNewMessagesAndTheMemberRowsOnce(t *testing.T) {
 		t.Fatalf("reads %v member calls %d targets %v", reads, calls, l.targets)
 	}
 	last := l.msgs[len(l.msgs)-1].Seq
-	later := h.send("kept", "charlie", kindTurn, "mode: serial\nfourth", []string{"bravo"})
+	later := h.send("kept", "charlie", kindTurn, "fourth", []string{"bravo"}, serial)
 	l, reads, calls = build()
 	if slices.Compare(reads, []int64{last}) != 0 || calls != 1 || len(l.msgs) != 4 || l.msgs[3].Seq != later.Seq {
 		t.Fatalf("reads %v member calls %d msgs %+v", reads, calls, l.msgs)
@@ -1782,7 +1794,7 @@ func TestSeatAggregateDropsADuplicateFindingBeforeDiscussion(t *testing.T) {
 	h.review("alpha", "alpha", "bravo", "charlie")
 	h.script("alpha",
 		on(promptTurn, says(kindSay, "alpha")),
-		on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "$line:findings"}),
+		on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "report", Attributes: oneGroup}),
 		on(promptDiscussion, says(kindAgree, abcRoster...)),
 		on(promptFollow, says(kindDone, "owner")),
 	)
@@ -1845,11 +1857,12 @@ func TestGroupingDropsComeOnlyFromAnAcceptedAggregate(t *testing.T) {
 		atSeq bool
 	}{
 		{"no aggregate", on(promptAggregate), classNoAggregate, false},
-		{"bad aggregate", on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "999"}), classBadAggregate, true},
-		{"aggregate with a wrong re", on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "$line:findings", Re: "1"}), classBadAggregate, true},
+		{"bad aggregate", on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "report", Attributes: []client.Attribute{{Key: attrGroup, Value: "999"}}}), classBadAggregate, true},
+		{"aggregate without group", on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "4 5"}), classBadAggregate, true},
+		{"aggregate with a wrong re", on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "report", Attributes: oneGroup, Re: "1"}), classBadAggregate, true},
 		{"two aggregates", on(promptAggregate,
-			messageFile{Kind: kindAggregate, To: abcRoster, Body: "$line:findings"},
-			messageFile{Kind: kindAggregate, To: abcRoster, Body: "$line:findings"},
+			messageFile{Kind: kindAggregate, To: abcRoster, Body: "report", Attributes: oneGroup},
+			messageFile{Kind: kindAggregate, To: abcRoster, Body: "report", Attributes: oneGroup},
 		), classBadAggregate, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1905,13 +1918,13 @@ func TestGroupingDropsComeOnlyFromAnAcceptedAggregate(t *testing.T) {
 func TestContinueAfterASetRecordWithoutAGroupingAggregatesAgain(t *testing.T) {
 	h := newHarness(t)
 	h.keptMembers(abcRoster...)
-	turn := h.send("kept", "alpha", kindTurn, "mode: parallel\nreview", []string{"bravo", "charlie"})
+	turn := h.send("kept", "alpha", kindTurn, "review", []string{"bravo", "charlie"}, parallel)
 	kept := h.send("kept", "bravo", kindFinding, "foo", abcRoster)
 	dup := h.send("kept", "charlie", kindFinding, "foo again", abcRoster)
 	h.send("kept", "bravo", kindSay, "found one", []string{"alpha"})
 	h.send("kept", "charlie", kindSay, "found one", []string{"alpha"})
 	h.closed(turn, kept, dup)
-	h.script("alpha", on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "$line:findings"}))
+	h.script("alpha", on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "report", Attributes: oneGroup}))
 	finishes(h)
 	res := h.playKept()
 	if res.err != nil || res.out.outcome() != "done" {

@@ -150,9 +150,13 @@ func (e *engine) writeRecord(w client.RecordWrite) (client.Result, error) {
 }
 
 // announce sends the settle to owner with re the agreed proposal. Its transaction id is fixed by the finding,
-// so a continuation that announces again stores no second copy. The body comes only from the settle record and
-// the stored proposal, so a live run and a continuation send the same bytes.
+// so a continuation that announces again stores no second copy. The body comes only from the settle record, the
+// stored finding, and the stored proposal, so a live run and a continuation send the same bytes.
 func (e *engine) announce(l ledger, s client.Settle) error {
+	finding, ok := l.bySeq[s.Finding]
+	if !ok {
+		return fmt.Errorf("announce finding %d: it is not in the transcript", s.Finding)
+	}
 	proposer := l.sender(s.Proposal)
 	if proposer == "" {
 		return fmt.Errorf("announce finding %d: proposal %d is not in the transcript", s.Finding, s.Proposal)
@@ -161,20 +165,44 @@ func (e *engine) announce(l ledger, s client.Settle) error {
 		kind: kindSettled,
 		from: fromRun,
 		to:   []string{fromOwner},
-		body: announcement(s, proposer),
+		body: announcement(s, finding.Body, proposer),
 		re:   s.Proposal,
 		tx:   "settled/" + seqText(s.Finding),
 	})
 	return err
 }
 
-// announcement is the settled body, built only from the settle record and its proposal's sender. Nothing parses it.
-func announcement(s client.Settle, proposer string) string {
+// announcement is the settled body, built only from the settle record, the finding's body, and the proposal's sender.
+// Nothing parses it.
+func announcement(s client.Settle, finding, proposer string) string {
 	outcome := "fix follows"
 	if !changes(s) {
-		outcome = "no change"
+		outcome = "dismissed"
 	}
-	return fmt.Sprintf("settled finding %d: %s by %s, %s", s.Finding, s.ProposalKind, proposer, outcome)
+	subject := fmt.Sprintf("finding %d", s.Finding)
+	if title := titleOf(finding); title != "" {
+		subject = fmt.Sprintf("\"%s\" (finding %d)", title, s.Finding)
+	}
+	return fmt.Sprintf("Settled %s: %s by %s agreed, %s.", subject, s.ProposalKind, proposer, outcome)
+}
+
+// maxTitle bounds a title in characters, because a body may be one line as long as the bus allows.
+const maxTitle = 120
+
+// titleOf is the first line of a body that has text, without its heading marks and cut to maxTitle.
+// It is empty when no line has text.
+func titleOf(body string) string {
+	for line := range strings.Lines(body) {
+		title := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#"))
+		if title == "" {
+			continue
+		}
+		if r := []rune(title); len(r) > maxTitle {
+			return strings.TrimSpace(string(r[:maxTitle])) + "…"
+		}
+		return title
+	}
+	return ""
 }
 
 // announceSettles sends the announcement of every settle record again, before a continuation resumes any work
@@ -427,7 +455,7 @@ func (e *engine) aggregateSet(turn client.Message, findings []client.Message) er
 	failed := e.localStatus(seat) == statusTimedOut
 	switch {
 	case len(aggs) == 1:
-		if g, ok := aggregate(aggs[0].Body, seqs); ok && concerns(aggs[0], turn.Seq) {
+		if g, ok := aggregate(aggs[0], seqs); ok && concerns(aggs[0], turn.Seq) {
 			groups = g
 		} else if err := e.protocolErr(seat, classBadAggregate, aggs[0].Seq); err != nil {
 			return err
@@ -970,14 +998,23 @@ func (e *engine) readCommands(b *strings.Builder, name string, cursor int64) {
 	fmt.Fprintf(b, "Read everything else with: hotseat chat read %s --cursor %d --limit 200 --to %s\n", e.name, cursor, name)
 }
 
-// sendCommand writes the send command a prompt gives for what, with the re run judges it by.
-func (e *engine) sendCommand(b *strings.Builder, what, name, kind string, re int64) {
-	fmt.Fprintf(b, "Send %s with: hotseat chat send %s --from %s --kind %s --re %d, then --to and the body.\n", what, e.name, name, kind, re)
+// sendCommand writes the send command a prompt gives for what, with the re run judges it by, then each extra flag.
+func (e *engine) sendCommand(b *strings.Builder, what, name, kind string, re int64, flags ...string) {
+	fmt.Fprintf(b, "Send %s with: hotseat chat send %s --from %s --kind %s --re %d", what, e.name, name, kind, re)
+	for _, f := range flags {
+		b.WriteString(" " + f)
+	}
+	b.WriteString(", then --to and the body.\n")
 }
 
 // openSend writes a send command for a turn or a done. Those kinds take no re, and sendCommand always adds one.
 func (e *engine) openSend(b *strings.Builder, what, name, kind, rest string) {
 	fmt.Fprintf(b, "Send %s with: hotseat chat send %s --from %s --kind %s%s\n", what, e.name, name, kind, rest)
+}
+
+// turnSend writes the send command for a turn. The seat chooses the mode, because a turn has no default one.
+func (e *engine) turnSend(b *strings.Builder, name string) {
+	e.openSend(b, "the turn", name, kindTurn, " --attr "+attrMode+"=<"+modeParallel+" or "+modeSerial+">, then --to and the body.")
 }
 
 func (e *engine) discussionPrompt(name string, d *discussion, restarted bool) string {
@@ -1023,10 +1060,12 @@ func (e *engine) aggregatePrompt(name string, turn client.Message, findings []in
 	e.readCommands(&b, name, turn.Seq)
 	b.WriteString("Read every finding. Two findings are duplicates when they describe the same issue, even when one names more locations than the other.\n")
 	fmt.Fprintf(&b, "Send exactly one aggregate addressed to every roster name: %s.\n", strings.Join(rosterNames(e.roster), " "))
-	b.WriteString("The body has one line per issue: the seq of the finding to keep, then the seq of each duplicate it drops, separated by spaces. Keep the most complete finding.\n")
-	b.WriteString("Every finding listed above is on exactly one line. A finding with no duplicate is a line of its own. Nothing else is in the body.\n")
+	b.WriteString("Give one group attribute per issue: the seq of the finding to keep, then the seq of each duplicate it drops, separated by spaces. Keep the most complete finding.\n")
+	b.WriteString("Every finding listed above is in exactly one group. A finding with no duplicate is a group of its own. Repeat --attr once for each group.\n")
+	b.WriteString("The body is a short Markdown report of the same groups: one heading per issue that names the issue in words and lists its seqs, and for each duplicate one sentence saying why it is the same issue.\n")
+	b.WriteString("The group attributes decide what run drops. The report is for the reader, and run does not read it.\n")
 	b.WriteString("Do not rewrite a finding, take a stance, pass, or edit the document. Each kept finding is discussed in seq order.\n")
-	e.sendCommand(&b, "the aggregate", name, kindAggregate, turn.Seq)
+	e.sendCommand(&b, "the aggregate", name, kindAggregate, turn.Seq, `--attr "`+attrGroup+`=<kept seq> <duplicate seq>..."`)
 	return b.String()
 }
 

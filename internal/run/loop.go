@@ -392,7 +392,7 @@ func (e *engine) apply(batch []client.Message, historical bool) error {
 
 // resumeIfRecorded continues a set whose set record an earlier process wrote, and reports whether it did.
 func (e *engine) resumeIfRecorded(turn client.Message, seen int64) (bool, error) {
-	if _, _, ok := parseMode(turn.Body); !ok {
+	if _, ok := turnMode(turn); !ok {
 		return false, nil
 	}
 	l, err := e.ledgerOn(e.child)
@@ -439,7 +439,7 @@ func (e *engine) turnSuperseded(msg client.Message, later []client.Message) (boo
 }
 
 func (e *engine) actTurn(msg client.Message, historical bool, seen int64) error {
-	mode, phase, ok := parseMode(msg.Body)
+	mode, ok := turnMode(msg)
 	// A stored rejected turn never takes a turn from the cap, so a continuation only reports it.
 	if !ok && historical {
 		return e.rejectTurn(msg)
@@ -470,9 +470,9 @@ func (e *engine) actTurn(msg client.Message, historical bool, seen int64) error 
 	due := e.due(msg.To)
 	var err error
 	if mode == modeSerial {
-		err = e.runSerial(due, msg, mode, phase, seen)
+		err = e.runSerial(due, msg, mode, seen)
 	} else {
-		err = e.runParallel(due, msg, mode, phase, seen)
+		err = e.runParallel(due, msg, mode, seen)
 	}
 	if err != nil {
 		return err
@@ -483,7 +483,7 @@ func (e *engine) actTurn(msg client.Message, historical bool, seen int64) error 
 	return e.finishSet(msg, seen)
 }
 
-// rejectTurn reports a turn whose body run rejects. Its derived transaction id stores one error however often it is read.
+// rejectTurn reports a turn with no valid mode. Its derived transaction id stores one error however often it is read.
 func (e *engine) rejectTurn(turn client.Message) error {
 	_, _, err := e.storeErr("", classBadTurn, turn.Seq, factTx(classBadTurn, seqText(turn.Seq)))
 	return err
@@ -523,7 +523,7 @@ func (e *engine) rosterTo(to []string) []string {
 	return names
 }
 
-func (e *engine) runSerial(due []string, msg client.Message, mode, phase string, seen int64) error {
+func (e *engine) runSerial(due []string, msg client.Message, mode string, seen int64) error {
 	for _, name := range due {
 		if err := e.stopped(); err != nil {
 			return err
@@ -531,7 +531,7 @@ func (e *engine) runSerial(due []string, msg client.Message, mode, phase string,
 		if err := e.stopForNewDone(seen); err != nil {
 			return err
 		}
-		if err := e.launchForTurn(name, msg, e.turnPrompt(name, msg, mode, phase)); err != nil {
+		if err := e.launchForTurn(name, msg, e.turnPrompt(name, msg, mode)); err != nil {
 			return err
 		}
 		if err := e.stopForNewDone(seen); err != nil {
@@ -545,14 +545,14 @@ func (e *engine) runSerial(due []string, msg client.Message, mode, phase string,
 }
 
 // runParallel launches each due member at once. One member's error stop halts the run there, which stops its siblings.
-func (e *engine) runParallel(due []string, msg client.Message, mode, phase string, seen int64) error {
+func (e *engine) runParallel(due []string, msg client.Message, mode string, seen int64) error {
 	var wg sync.WaitGroup
 	errCh := make(chan error, len(due))
 	for _, name := range due {
 		wg.Add(1)
 		go func(name string) {
 			defer wg.Done()
-			errCh <- e.halt(e.parallelLaunch(name, msg, mode, phase, seen))
+			errCh <- e.halt(e.parallelLaunch(name, msg, mode, seen))
 		}(name)
 	}
 	wg.Wait()
@@ -566,11 +566,11 @@ func (e *engine) runParallel(due []string, msg client.Message, mode, phase strin
 }
 
 // parallelLaunch is one member's part of a parallel turn.
-func (e *engine) parallelLaunch(name string, msg client.Message, mode, phase string, seen int64) error {
+func (e *engine) parallelLaunch(name string, msg client.Message, mode string, seen int64) error {
 	if err := e.stopForNewDone(seen); err != nil {
 		return err
 	}
-	if err := e.launchForTurn(name, msg, e.turnPrompt(name, msg, mode, phase)); err != nil {
+	if err := e.launchForTurn(name, msg, e.turnPrompt(name, msg, mode)); err != nil {
 		return err
 	}
 	if err := e.stopForNewDone(seen); err != nil {

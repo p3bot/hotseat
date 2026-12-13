@@ -126,7 +126,7 @@ func TestRefusedMemberWriteStopsItsSiblingsAtOnceAndSaysStoppedByRefusalBeforeTh
 	h.awaitStatus(name, "alpha", statusExited)
 	h.awaitStatus(name, "bravo", statusExited)
 	h.hold("alpha")
-	h.send(name, "alpha", kindTurn, "mode: parallel\nreview", []string{"alpha", "bravo"})
+	h.send(name, "alpha", kindTurn, "review", []string{"alpha", "bravo"}, parallel)
 	// alpha is held until the test ends, so only the run can end it.
 	res := h.awaitRun(ch, 4*time.Second)
 	if res.err == nil || !refusedFor(res.err, bus.ReasonMemberMissing) || res.out.outcome() != "error" {

@@ -109,7 +109,7 @@ Task modules are `tasks:hotseat/ticket/triage`, `ticket/review`, `ticket/impleme
 - Settled, do not reopen:
   - the roster flag is `name=module:model`, and there is no `HOTSEAT_MEMBERS`;
   - the chat name is not a `run new` flag, and `run continue` takes no setup flag;
-  - `mode` is the first line of a turn body, and the database has no phase, mode, or cursor column. Decision records are facts keyed by message `seq`, not progress;
+  - a turn's mode is its one `mode` attribute with no default, an aggregate's groups are its `group` attributes, and `run` parses neither body. The database has no phase, mode, or cursor column. Decision records are facts keyed by message `seq`, not progress;
   - member rows replace a join ack;
   - `run.DoneGrace` has no flag;
   - agy has no module, and `herdr` is not a dependency.

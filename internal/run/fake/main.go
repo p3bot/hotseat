@@ -73,6 +73,13 @@ type message struct {
 	Body string   `json:"body"`
 	// Re is empty for none, "$re" for the --re value the prompt gives, "$line:key" for that prompt line, or a seq.
 	Re string `json:"re"`
+	// Attributes values fill "$line:key" as Re does, and "$each:key" sends one attribute for each field of that prompt line.
+	Attributes []attribute `json:"attributes"`
+}
+
+type attribute struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
 }
 
 type line struct {
@@ -217,6 +224,7 @@ func launch(dir string, p plan, stdin string) {
 		for i, m := range st.Send {
 			m.Body = fromPrompt(m.Body, stdin)
 			m.Re = reFromPrompt(m.Re, stdin)
+			m.Attributes = attrsFromPrompt(m.Attributes, stdin)
 			send(chat, name, fmt.Sprintf("%s-%d-%d", name, os.Getpid(), i), m)
 		}
 		if d, err := time.ParseDuration(st.Sleep); err == nil {
@@ -236,22 +244,37 @@ func launch(dir string, p plan, stdin string) {
 	os.Exit(code)
 }
 
-// fromPrompt fills a body that names a prompt line. "$line:key" is that line's value. "$lines:key" puts each of its fields on its own line.
+// fromPrompt fills text that names a prompt line. "$line:key" is that line's value.
 func fromPrompt(body, stdin string) string {
 	if key, ok := strings.CutPrefix(body, "$line:"); ok {
 		return between(stdin, "\n"+key+": ", "\n")
 	}
-	if key, ok := strings.CutPrefix(body, "$lines:"); ok {
-		return strings.Join(strings.Fields(between(stdin, "\n"+key+": ", "\n")), "\n")
-	}
 	return body
+}
+
+// attrsFromPrompt fills each value that names a prompt line. "$each:key" becomes one attribute for each field of that line.
+func attrsFromPrompt(attrs []attribute, stdin string) []attribute {
+	var out []attribute
+	for _, a := range attrs {
+		if key, ok := strings.CutPrefix(a.Value, "$each:"); ok {
+			for _, v := range strings.Fields(fromPrompt("$line:"+key, stdin)) {
+				out = append(out, attribute{Key: a.Key, Value: v})
+			}
+			continue
+		}
+		out = append(out, attribute{Key: a.Key, Value: fromPrompt(a.Value, stdin)})
+	}
+	return out
 }
 
 // reFromPrompt fills a re that names a prompt value. "$re" is the first --re value the prompt gives.
 func reFromPrompt(re, stdin string) string {
 	if re == "$re" {
-		v, _, _ := strings.Cut(between(stdin, "--re ", "\n"), ",")
-		return v
+		line := between(stdin, "--re ", "\n")
+		if i := strings.IndexAny(line, ", "); i >= 0 {
+			line = line[:i]
+		}
+		return line
 	}
 	return fromPrompt(re, stdin)
 }
@@ -303,6 +326,9 @@ func send(chat, from, txid string, m message) {
 	}
 	req := map[string]any{
 		"chat": chat, "from": from, "to": to, "body": m.Body, "txid": txid, "kind": m.Kind,
+	}
+	if len(m.Attributes) > 0 {
+		req["attributes"] = m.Attributes
 	}
 	if m.Re != "" {
 		re, err := strconv.ParseInt(m.Re, 10, 64)

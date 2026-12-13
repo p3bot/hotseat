@@ -367,7 +367,7 @@ func TestRelaunchedMemberOutlivesTwoLostLeasesAndTheThirdHolderRecordsItsExit(t 
 	h.awaitStatus(name, "bravo", statusExited)
 	boot := h.memberPID(name, "alpha")
 	h.hold("alpha")
-	h.send(name, "bravo", kindTurn, "mode: parallel\nreview", []string{"alpha"})
+	h.send(name, "bravo", kindTurn, "review", []string{"alpha"}, parallel)
 	h.awaitStatus(name, "alpha", statusRunning)
 	pid := h.memberPID(name, "alpha")
 	if pid == boot {

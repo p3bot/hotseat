@@ -30,7 +30,7 @@ func TestMemberPromptsGiveTheExactChatCommandLines(t *testing.T) {
 		return "Send " + what + " with: hotseat chat send job --from " + from + " --kind " + kind + " --re " + re + ", then --to and the body."
 	}
 	turn := func(from string) string {
-		return "Send the turn with: hotseat chat send job --from " + from + " --kind turn, then --to and the body."
+		return "Send the turn with: hotseat chat send job --from " + from + " --kind turn --attr mode=<parallel or serial>, then --to and the body."
 	}
 	done := func(from string) string {
 		return "Send the done with: hotseat chat send job --from " + from + " --kind done --to owner, then the body."
@@ -54,7 +54,7 @@ func TestMemberPromptsGiveTheExactChatCommandLines(t *testing.T) {
 			"Join with hotseat chat join job alpha.",
 			turn("alpha"),
 		}},
-		{"turn", e.turnPrompt("bravo", client.Message{Seq: 3, From: "alpha"}, "parallel", "review"), []string{
+		{"turn", e.turnPrompt("bravo", client.Message{Seq: 3, From: "alpha"}, modeParallel), []string{
 			send("the say", "bravo", "say", "3"),
 			send("each finding", "bravo", "finding", "3"),
 		}},
@@ -64,7 +64,7 @@ func TestMemberPromptsGiveTheExactChatCommandLines(t *testing.T) {
 			send("a pass", "bravo", "pass", "7"),
 		)},
 		{"aggregate", e.aggregatePrompt("alpha", client.Message{Seq: 3}, []int64{6, 7}), append(reads("3", "alpha"),
-			send("the aggregate", "alpha", "aggregate", "3"),
+			"Send the aggregate with: hotseat chat send job --from alpha --kind aggregate --re 3 --attr \"group=<kept seq> <duplicate seq>...\", then --to and the body.",
 		)},
 		{"stall", e.stallPrompt("alpha", d, nil), append(reads("6", "alpha"),
 			send("the extend or deadlock", "alpha", "<extend or deadlock>", "7"),

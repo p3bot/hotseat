@@ -284,7 +284,7 @@ func newLedger(msgs []client.Message, recs records, roster []string, targets map
 	for _, m := range msgs {
 		l.bySeq[m.Seq] = m
 		if m.Kind == kindTurn {
-			if _, _, ok := parseMode(m.Body); ok {
+			if _, ok := turnMode(m); ok {
 				l.turns = append(l.turns, m)
 			}
 		}
@@ -703,9 +703,9 @@ func (l ledger) fixesOf(turn int64) int {
 	return n
 }
 
-// parseGroup reads one issue line: one or more seqs separated by spaces.
-func parseGroup(line string) ([]int64, bool) {
-	fields := strings.Fields(line)
+// parseGroup reads one group attribute: one or more seqs separated by spaces.
+func parseGroup(value string) ([]int64, bool) {
+	fields := strings.Fields(value)
 	if len(fields) == 0 {
 		return nil, false
 	}
@@ -720,13 +720,13 @@ func parseGroup(line string) ([]int64, bool) {
 	return g, true
 }
 
-// aggregate checks a seat's aggregate body against the set's findings and returns its issues with each kept finding
-// first and its duplicates after, in seq order. Every finding is on exactly one line.
-func aggregate(body string, findings []int64) ([][]int64, bool) {
+// aggregate checks the group attributes of a seat's aggregate against the set's findings and returns its issues with
+// each kept finding first and its duplicates after, in seq order. Every finding is in exactly one group.
+func aggregate(m client.Message, findings []int64) ([][]int64, bool) {
 	seen := make(map[int64]bool)
 	var groups [][]int64
-	for _, line := range strings.Split(strings.TrimSpace(body), "\n") {
-		g, ok := parseGroup(line)
+	for _, value := range attrValues(m, attrGroup) {
+		g, ok := parseGroup(value)
 		if !ok {
 			return nil, false
 		}
