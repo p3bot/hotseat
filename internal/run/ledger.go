@@ -145,7 +145,7 @@ func filter[T any](list []T, keep func(T) bool) []T {
 }
 
 // ruledOutDones returns the seq of every done in msgs that a stored bad done error names.
-// Senders are caller-supplied, so only an error exactly as run stores it counts: its transaction id and body
+// Senders are caller-supplied, so only an error as run stores it counts: its transaction id and its fact
 // are derived from that done.
 func ruledOutDones(msgs []client.Message) []int64 {
 	senders := make(map[int64]string)
@@ -156,12 +156,13 @@ func ruledOutDones(msgs []client.Message) []int64 {
 	}
 	var seqs []int64
 	for _, m := range msgs {
-		if m.Kind != kindError || m.From != fromRun || m.Re == nil || !slices.Equal(m.To, []string{fromOwner}) {
+		f, ok := factOf(m)
+		if !ok {
 			continue
 		}
-		from, ok := senders[*m.Re]
-		if ok && m.TxID == factTx(classBadDone, seqText(*m.Re)) && m.Body == errBody(from, classBadDone) {
-			seqs = append(seqs, *m.Re)
+		from, ok := senders[f.re]
+		if ok && m.TxID == factTx(classBadDone, seqText(f.re)) && f == (errorFact{class: classBadDone, member: from, re: f.re}) {
+			seqs = append(seqs, f.re)
 		}
 	}
 	return seqs

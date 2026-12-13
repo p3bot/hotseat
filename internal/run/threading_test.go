@@ -8,6 +8,8 @@ package run
 
 import (
 	"errors"
+	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -200,7 +202,7 @@ func TestFindingWithAReOtherThanItsTurnIsReportedOnceAndOpensNothing(t *testing.
 				wantErrors(t, msgs)
 				return
 			}
-			wantErrors(t, msgs, errLine("bravo", classBadFinding, f.Seq))
+			wantErrors(t, msgs, fact("bravo", classBadFinding, f.Seq))
 			if group := eventLine("error", "class", "bad finding", "member", "bravo", "seq", seqOf(f)); strings.Count(res.stderr, group) != 1 {
 				t.Fatalf("no single %q\n%s", group, res.out)
 			}
@@ -229,7 +231,7 @@ func TestFindingWhoseReNamesAClosedSetsTurnIsBad(t *testing.T) {
 	if len(turns) != 2 || turns[0].Seq != 2 || reOf(f) != 2 || f.Seq < turns[1].Seq {
 		t.Fatalf("transcript %+v", msgs)
 	}
-	wantErrors(t, msgs, errLine("bravo", classBadFinding, f.Seq))
+	wantErrors(t, msgs, fact("bravo", classBadFinding, f.Seq))
 	if len(ofKind(msgs, kindSettled)) != 0 || len(h.launchesWith("alpha", promptDiscussion)) != 0 {
 		t.Fatalf("a closed set's finding opened a discussion\n%s", res.out)
 	}
@@ -261,7 +263,7 @@ func TestSayAnswersTheTurnItsReNamesWhateverItsTo(t *testing.T) {
 			if tc.answered {
 				wantErrors(t, msgs)
 			} else {
-				wantErrors(t, msgs, errLine("bravo", classNoReply, turn.Seq))
+				wantErrors(t, msgs, fact("bravo", classNoReply, turn.Seq))
 				noReply = "no reply: bravo\n"
 			}
 			if f := h.launchesWith("alpha", promptFollow); len(f) != 1 || !strings.Contains(f[0].Stdin, noReply) {
@@ -344,7 +346,7 @@ func TestExtendWithAWrongReRefreshesNobodyAndTheDiscussionContinues(t *testing.T
 	if len(ext) != 2 || len(h.launchesWith("alpha", promptStall)) != 2 || strings.Count(res.stderr, " event=extend ") != 1 {
 		t.Fatalf("extends %+v\n%s", ext, res.out)
 	}
-	wantErrors(t, msgs, errLine("alpha", classBadExtend, ext[0].Seq))
+	wantErrors(t, msgs, fact("alpha", classBadExtend, ext[0].Seq))
 	if !strings.Contains(res.stderr, eventLine("error", "class", "bad extend", "member", "alpha", "seq", seqOf(ext[0]))) {
 		t.Fatalf("out\n%s", res.out)
 	}
@@ -359,8 +361,8 @@ func TestDeadlockWithAWrongReIsBadThenNoDecisionAndWritesNoHalt(t *testing.T) {
 		t.Fatalf("%v\n%s", res.err, res.out)
 	}
 	msgs := h.messages(name)
-	wantErrors(t, msgs, errLine("alpha", classBadDeadlock, first(msgs, "alpha", kindDeadlock).Seq), errLine("alpha", classNoDecision, 0),
-		protocolStopLine(t, msgs, errBody("alpha", classNoDecision)))
+	wantErrors(t, msgs, fact("alpha", classBadDeadlock, first(msgs, "alpha", kindDeadlock).Seq), fact("alpha", classNoDecision, 0),
+		protocolStopOn(t, msgs, fact("alpha", classNoDecision, 0)))
 	if c, _ := h.chat(name); c.Status != "open" || len(h.recordsOf(name).halts) != 0 || len(h.launchesWith("alpha", promptReport)) != 0 {
 		t.Fatalf("status %s msgs %+v", c.Status, msgs)
 	}
@@ -392,7 +394,7 @@ func TestFixedWithAWrongReDoesNotCountAndTheFixIsHandedOff(t *testing.T) {
 				t.Fatalf("%v\n%s", res.err, res.out)
 			}
 			// Neither wrong fixed is named by an error. Only the handoff's miss is.
-			wantErrors(t, msgs, errLine("alpha", classNoFix, 0), protocolStopLine(t, msgs, errBody("alpha", classNoFix)))
+			wantErrors(t, msgs, fact("alpha", classNoFix, 0), protocolStopOn(t, msgs, fact("alpha", classNoFix, 0)))
 		})
 	}
 }
@@ -423,7 +425,7 @@ func TestContinueReportsAStoredRejectedTurnOnceAndDoesNotCountIt(t *testing.T) {
 				t.Fatalf("%v\n%s", err, out)
 			}
 			msgs := h.messages("kept")
-			wantErrors(t, msgs, errLine("", classBadTurn, bad.Seq))
+			wantErrors(t, msgs, fact("", classBadTurn, bad.Seq))
 			if len(h.launchesWith("alpha", promptFollow)) != 1 {
 				t.Fatalf("the valid turn was not acted on: %+v", h.calls())
 			}
@@ -431,78 +433,123 @@ func TestContinueReportsAStoredRejectedTurnOnceAndDoesNotCountIt(t *testing.T) {
 	}
 }
 
-func TestContinueMeetsAStoredFactErrorAndStoresNoSecondCopy(t *testing.T) {
+func TestContinueKeepsAStoredFactErrorWhateverItsWordsAndStoresNoSecondCopy(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		class string
-		// setup stores the transcript and the earlier process's error, and returns that error's line.
-		setup func(h *harness) string
+		name string
+		// setup stores the transcript, and returns the fact an earlier process reported and the transaction id it took.
+		setup   func(h *harness) (errorFact, string)
+		outcome string
 	}{
-		{
-			name: "no reply", class: classNoReply,
-			setup: func(h *harness) string {
-				turn := h.send("kept", "alpha", kindTurn, "review", []string{"bravo", "charlie"}, parallel)
-				h.send("kept", "bravo", kindSay, "clean", []string{"alpha"})
-				h.storedErr("charlie", classNoReply, turn.Seq, "no reply/charlie/"+seqOf(turn))
-				h.script("charlie", on(promptTurn))
-				return errLine("charlie", classNoReply, turn.Seq)
-			},
-		},
-		{
-			name: "bad turn naming a name outside the roster", class: classBadTurn,
-			setup: func(h *harness) string {
-				turn := h.send("kept", "alpha", kindTurn, "review", []string{"bravo", "zulu"}, parallel)
-				h.send("kept", "bravo", kindSay, "clean", []string{"alpha"})
-				h.storedErr("zulu", classBadTurn, turn.Seq, "bad turn/zulu/"+seqOf(turn))
-				return errLine("zulu", classBadTurn, turn.Seq)
-			},
-		},
-		{
-			name: "bad finding", class: classBadFinding,
-			setup: func(h *harness) string {
-				h.send("kept", "alpha", kindTurn, "review", []string{"bravo"}, parallel)
-				bad := h.send("kept", "charlie", kindFinding, "not mine", abcRoster)
-				h.storedErr("charlie", classBadFinding, bad.Seq, "bad finding/charlie/"+seqOf(bad))
-				h.send("kept", "bravo", kindSay, "clean", []string{"alpha"})
-				return errLine("charlie", classBadFinding, bad.Seq)
-			},
-		},
+		{"no reply", func(h *harness) (errorFact, string) {
+			turn := h.send("kept", "alpha", kindTurn, "review", []string{"bravo", "charlie"}, parallel)
+			h.send("kept", "bravo", kindSay, "clean", []string{"alpha"})
+			h.script("charlie", on(promptTurn))
+			return fact("charlie", classNoReply, turn.Seq), "no reply/charlie/" + seqOf(turn)
+		}, outcomeDone},
+		{"bad turn with no mode", func(h *harness) (errorFact, string) {
+			bad := h.send("kept", "alpha", kindTurn, "nope", nil)
+			h.send("kept", "alpha", kindTurn, "review", []string{"bravo"}, parallel)
+			h.send("kept", "bravo", kindSay, "clean", []string{"alpha"})
+			return fact("", classBadTurn, bad.Seq), "bad turn/" + seqOf(bad)
+		}, outcomeDone},
+		{"bad turn naming a name outside the roster", func(h *harness) (errorFact, string) {
+			turn := h.send("kept", "alpha", kindTurn, "review", []string{"bravo", "zulu"}, parallel)
+			h.send("kept", "bravo", kindSay, "clean", []string{"alpha"})
+			return fact("zulu", classBadTurn, turn.Seq), "bad turn/zulu/" + seqOf(turn)
+		}, outcomeDone},
+		{"bad finding", func(h *harness) (errorFact, string) {
+			h.send("kept", "alpha", kindTurn, "review", []string{"bravo"}, parallel)
+			bad := h.send("kept", "charlie", kindFinding, "not mine", abcRoster)
+			h.send("kept", "bravo", kindSay, "clean", []string{"alpha"})
+			return fact("charlie", classBadFinding, bad.Seq), "bad finding/charlie/" + seqOf(bad)
+		}, outcomeDone},
+		{"unsettled", func(h *harness) (errorFact, string) {
+			turn, f := h.reviewed()
+			h.closed(turn, f)
+			done := h.send("kept", "alpha", kindDone, "early", []string{"owner"})
+			return fact("", classUnsettled, done.Seq), "unsettled/" + seqOf(done)
+		}, outcomeUnsettled},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		for _, words := range []string{"this build's words", "another build's words"} {
+			t.Run(tc.name+" in "+words, func(t *testing.T) {
+				h := newHarness(t)
+				h.keptMembers(abcRoster...)
+				want, tx := tc.setup(h)
+				body := want.sentence()
+				if words == "another build's words" {
+					body = "Worded differently."
+				}
+				stored := h.storedErrWorded(want, tx, body)
+				h.script("alpha", on(promptFollow, says(kindDone, "owner")))
+				res := h.playKept()
+				if res.out.outcome() != tc.outcome || (tc.outcome == outcomeDone) != (res.err == nil) {
+					t.Fatalf("%v\n%s", res.err, res.out)
+				}
+				errs := ofKind(h.messages("kept"), kindError)
+				if len(errs) != 1 || !reflect.DeepEqual(errs[0], stored) {
+					t.Fatalf("errors %+v, want only %+v", errs, stored)
+				}
+				if strings.Contains(res.stderr, " event=error ") {
+					t.Fatalf("a second error event\n%s", res.stderr)
+				}
+			})
+		}
+	}
+}
+
+func TestRefusedDerivedErrorStopsTheRun(t *testing.T) {
+	// Another caller took the derived id first with other content.
+	for name, change := range map[string]func(*client.SendRequest){
+		"kind":      func(r *client.SendRequest) { r.Kind = kindSay },
+		"to":        func(r *client.SendRequest) { r.To = []string{fromOwner, "alpha"} },
+		"class":     func(r *client.SendRequest) { r.Attributes = fact("charlie", classNoReply, 0).attributes() },
+		"member":    func(r *client.SendRequest) { r.Attributes = fact("bravo", classBadFinding, 0).attributes() },
+		"no member": func(r *client.SendRequest) { r.Attributes = fact("", classBadFinding, 0).attributes() },
+		"re":        func(r *client.SendRequest) { *r.Re-- },
+		"no re":     func(r *client.SendRequest) { r.Re = nil },
+	} {
+		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
 			h.keptMembers(abcRoster...)
-			want := tc.setup(h)
+			h.send("kept", "alpha", kindTurn, "review", []string{"bravo"}, parallel)
+			bad := h.send("kept", "charlie", kindFinding, "not mine", abcRoster)
+			h.send("kept", "bravo", kindSay, "clean", []string{"alpha"})
+			f, re := fact("charlie", classBadFinding, bad.Seq), bad.Seq
+			req := client.SendRequest{
+				Chat: "kept", From: fromRun, To: []string{fromOwner}, Body: f.sentence(), Kind: kindError,
+				TxID: "bad finding/charlie/" + seqOf(bad), Re: &re, Attributes: f.attributes(),
+			}
+			change(&req)
+			if sent := h.do("send", req); sent.Outcome != bus.OutcomeOK {
+				t.Fatal(sent.Reason)
+			}
+			before := len(h.messages("kept"))
 			h.script("alpha", on(promptFollow, says(kindDone, "owner")))
 			res := h.playKept()
-			if res.err != nil || res.out.outcome() != "done" {
+			if !refusedFor(res.err, bus.ReasonKeyConflict) || !strings.Contains(res.err.Error(), "send error") || res.out.outcome() != "error" {
 				t.Fatalf("%v\n%s", res.err, res.out)
 			}
-			wantErrors(t, h.messages("kept"), want)
-			if strings.Contains(res.stderr, strings.TrimSuffix(eventLine("error", "class", tc.class), "\n")) {
-				t.Fatalf("a second error event\n%s", res.stderr)
+			wantErrors(t, h.messages("kept")[before:], fact("", stopRefusal, 0))
+			if c, _ := h.chat("kept"); c.Status != "open" {
+				t.Fatalf("status %s", c.Status)
 			}
 		})
 	}
 }
 
-func TestRefusedDerivedErrorStopsTheRun(t *testing.T) {
+func TestFailedReadOfAStoredFactErrorIsTheStopNotTheKeyConflict(t *testing.T) {
 	h := newHarness(t)
-	h.keptMembers(abcRoster...)
-	h.send("kept", "alpha", kindTurn, "review", []string{"bravo"}, parallel)
-	bad := h.send("kept", "charlie", kindFinding, "not mine", abcRoster)
-	h.send("kept", "bravo", kindSay, "clean", []string{"alpha"})
-	// Another caller took the derived id first with other content.
-	h.storedErr("charlie", classNoReply, bad.Seq, "bad finding/charlie/"+seqOf(bad))
-	h.script("alpha", on(promptFollow, says(kindDone, "owner")))
-	res := h.playKept()
-	if res.err == nil || !strings.Contains(res.err.Error(), "send error") || res.out.outcome() != "error" {
-		t.Fatalf("%v\n%s", res.err, res.out)
+	e, stderr := h.closingEngine()
+	early := h.send("kept", "bravo", kindDone, "too soon", nil)
+	f, tx := fact("bravo", classBadDone, early.Seq), factTx(classBadDone, seqOf(early))
+	h.storedErrWorded(f, tx, "Worded differently.")
+	e.addr = h.answerAll(bus.PathRead, http.StatusOK, `{"outcome":"unavailable","reason":"store is unavailable"}`)
+	err := e.factErr(f.member, f.class, f.re, tx)
+	if class, _ := stopCause(err); class != stopBus {
+		t.Fatalf("stop class %q of %v, want %q", class, err, stopBus)
 	}
-	if got := errorBodies(h.messages("kept")); len(got) != 2 || got[1] != stopRefusal {
-		t.Fatalf("errors %q", got)
-	}
-	if c, _ := h.chat("kept"); c.Status != "open" {
-		t.Fatalf("status %s", c.Status)
+	if strings.Contains(stderr.String(), " event=error ") {
+		t.Fatalf("an error event\n%s", stderr.String())
 	}
 }
 
@@ -516,7 +563,8 @@ func TestUnsettledErrorNamesTheStoppingDoneAndAReplayStoresNoSecondCopy(t *testi
 	msgs := h.messages(name)
 	done := first(msgs, "alpha", kindDone)
 	errs := ofKind(msgs, kindError)
-	if len(errs) != 1 || errs[0].Body != classUnsettled || reOf(errs[0]) != done.Seq || errs[0].TxID != "unsettled/"+seqOf(done) {
+	wantErrors(t, msgs, fact("", classUnsettled, done.Seq))
+	if len(errs) != 1 || errs[0].TxID != "unsettled/"+seqOf(done) {
 		t.Fatalf("errors %+v", errs)
 	}
 	cfg := h.continuing(name)
@@ -524,7 +572,7 @@ func TestUnsettledErrorNamesTheStoppingDoneAndAReplayStoresNoSecondCopy(t *testi
 	if !errors.Is(err, ErrUnresolved) || strings.Contains(stderr, " event=error ") {
 		t.Fatalf("replay %v\n%s", err, stderr)
 	}
-	wantErrors(t, h.messages(name), errLine("", classUnsettled, done.Seq))
+	wantErrors(t, h.messages(name), fact("", classUnsettled, done.Seq))
 }
 
 func TestContinueSkipsAFinishedSetWhoseOnlyFindingIsRejected(t *testing.T) {
@@ -548,7 +596,7 @@ func TestContinueSkipsAFinishedSetWhoseOnlyFindingIsRejected(t *testing.T) {
 	if n := len(h.launchesWith("alpha", promptFollow)); n != 1 {
 		t.Fatalf("follow-ups %d", n)
 	}
-	wantErrors(t, msgs, errLine("bravo", classBadFinding, bad.Seq))
+	wantErrors(t, msgs, fact("bravo", classBadFinding, bad.Seq))
 }
 
 func TestRunNumbersItsChatFromOneBesideOtherChats(t *testing.T) {

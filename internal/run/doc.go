@@ -45,9 +45,9 @@
 // that lease to run out.
 //
 // A run that held its lease and stops on an error sends one error to
-// owner whose body is its stop class, stopped by protocol, refusal, command,
-// bus, lease, signal, or run, before it waits for any member or releases the
-// lease. Each cause is typed where it enters run, and the first one is the
+// owner whose class attribute is its stop class, stopped by protocol, refusal,
+// command, bus, lease, signal, or run, before it waits for any member or
+// releases the lease. Each cause is typed where it enters run, and the first one is the
 // stop. Every error after a signal is its fallout, so that stop is the signal.
 //
 // A member row stores the pid and the host's start token for that process,
@@ -62,10 +62,12 @@
 // Every prompt names the exact --re for the kind it asks for. A message whose
 // re is present and is not the message run expects is rejected under its
 // kind's class. A missing re is judged by the transcript windows. A protocol
-// error carries the member and class in its body and the message that caused
-// it in re. An error a continuation can meet again takes a transaction id
-// derived from its fact, so the bus returns the stored error instead of a
-// second copy.
+// error carries its class and the member it names as attributes and the message
+// that caused it in re. Its body is a sentence for a reader, and nothing reads
+// it. An error a continuation can meet again takes a transaction id derived
+// from its fact, so it is stored once. A stored copy with the same class,
+// member, and re is that error whatever its body says, so a build that words
+// the sentence differently continues the chat.
 //
 // run writes no stdout text. New and Continue report values to a Reporter their
 // caller supplies: the header once the chat and lease are held, and the

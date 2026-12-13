@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os/exec"
@@ -342,7 +343,7 @@ func TestRunThatLosesItsLeaseLeavesItsMemberRunningAndTheNextHolderRecordsIt(t *
 	h.wantStopError(name, stopLease, 0)
 	// A boot launch stored no session id, so the adopting run cannot credit a clean exit.
 	h.awaitStatus(name, "alpha", statusTimedOut)
-	if countBody(h.messages(name), classProcessExit) != 1 {
+	if countClass(h.messages(name), classProcessExit) != 1 {
 		t.Fatalf("msgs %+v", h.messages(name))
 	}
 	stopNext()
@@ -401,7 +402,7 @@ func TestRelaunchedMemberOutlivesTwoLostLeasesAndTheThirdHolderRecordsItsExit(t 
 		t.Fatalf("first run err %v", res.err)
 	}
 	h.awaitStatus(name, "alpha", statusExited)
-	if n := countBody(h.messages(name), classProcessExit); n != 0 {
+	if n := countClass(h.messages(name), classProcessExit); n != 0 {
 		t.Fatalf("an adopted relaunch was recorded as a process exit\n%+v", h.messages(name))
 	}
 	h.send(name, "alpha", kindDone, "finished", nil)
@@ -412,7 +413,7 @@ func TestRelaunchedMemberOutlivesTwoLostLeasesAndTheThirdHolderRecordsItsExit(t 
 	if got.out.outcome() != "done" {
 		t.Fatalf("out %s", got.out)
 	}
-	if n := countBody(h.messages(name), classProcessExit); n != 0 {
+	if n := countClass(h.messages(name), classProcessExit); n != 0 {
 		t.Fatalf("msgs %+v", h.messages(name))
 	}
 	if !strings.Contains(got.stderr, eventLine("adopt", "member", "alpha")) || !strings.Contains(got.stderr, " event=exit member=alpha duration=") {
@@ -462,7 +463,7 @@ func TestContinuationAdoptsARelaunchAKilledRunLeftAndRecordsItExited(t *testing.
 	}
 	<-reaped
 	h.awaitStatus("kept", "alpha", statusExited)
-	if n := countBody(h.messages("kept"), classProcessExit); n != 0 {
+	if n := countClass(h.messages("kept"), classProcessExit); n != 0 {
 		t.Fatalf("msgs %+v", h.messages("kept"))
 	}
 	h.send("kept", "alpha", kindDone, "finished", nil)
@@ -502,7 +503,7 @@ func TestSignalWhileARunWaitsOnALostLeaseKillsItsLaunchedMembers(t *testing.T) {
 	if !alive(pid) {
 		t.Fatal("alpha died before the signal")
 	}
-	h.awaitBody(name, stopLease)
+	h.awaitClass(name, stopLease)
 	cancel()
 	h.awaitRun(ch, 8*time.Second)
 	h.wantStopError(name, stopLease, 0)
@@ -668,7 +669,7 @@ func TestHolderIsSentOnEveryConductorWriteAndStaysOffPromptsOutputAndTranscript(
 		places = append(places, c.Stdin, strings.Join(c.Argv, " "))
 	}
 	for _, m := range h.messages(name) {
-		places = append(places, m.Body, m.TxID)
+		places = append(places, m.Body, m.TxID, fmt.Sprint(m.Attributes))
 	}
 	for _, text := range places {
 		if strings.Contains(text, holder) {

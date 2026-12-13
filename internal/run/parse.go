@@ -19,12 +19,16 @@ import (
 	"github.com/p3bot/hotseat/internal/client"
 )
 
-// Attribute keys run reads. The bus knows neither.
+// Attribute keys run reads. The bus knows none of them.
 const (
 	// attrMode is a turn's mode, exactly one.
 	attrMode = "mode"
 	// attrGroup is one issue of an aggregate: the kept finding's seq, then each duplicate's.
 	attrGroup = "group"
+	// attrClass is the class of an error run sends, exactly one.
+	attrClass = "class"
+	// attrMember is the member an error run sends names, at most one.
+	attrMember = "member"
 )
 
 const (

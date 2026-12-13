@@ -56,7 +56,7 @@ func TestStatusOfAnIdleChatExitsZeroWithItsBindingCountsAndNewestStopError(t *te
 	t.Cleanup(stop)
 	ctx := context.Background()
 	createRoster(t, ctx, addr, "job", "alpha")
-	stopped := sendAs(t, ctx, addr, "job", "run", "error", []string{"owner"}, "stopped by bus", "s1")
+	stopped := sendAs(t, ctx, addr, "job", "run", "error", []string{"owner"}, "The run stopped.", "s1", client.Attribute{Key: "class", Value: "stopped by bus"})
 	stdout, stderr, err := runCommand(t, "chat", "status", "job", "--address", addr)
 	seq := strconv.FormatInt(stopped.Seq, 10)
 	want := "outcome: ok\nchat: job\nseat: alpha\nroster: alpha\nstate: idle\nnewest: " + seq +

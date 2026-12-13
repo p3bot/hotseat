@@ -116,40 +116,6 @@ func ofKind(msgs []client.Message, kind string) []client.Message {
 	return out
 }
 
-// errorBodies are the stored errors as errLine writes them: the body, then a re line when the error has one.
-func errorBodies(msgs []client.Message) []string {
-	var out []string
-	for _, m := range ofKind(msgs, kindError) {
-		line := m.Body
-		if m.Re != nil {
-			line += "\nre " + strconv.FormatInt(*m.Re, 10)
-		}
-		out = append(out, line)
-	}
-	return out
-}
-
-// errLine is the error errorBodies lists for member, class, and re. A zero re is none.
-func errLine(member, class string, re int64) string {
-	line := errBody(member, class)
-	if re > 0 {
-		line += "\nre " + strconv.FormatInt(re, 10)
-	}
-	return line
-}
-
-// protocolStopLine is the stop error errorBodies lists for a halt on the stored error whose body is body: its re names that error.
-func protocolStopLine(t *testing.T, msgs []client.Message, body string) string {
-	t.Helper()
-	for _, m := range ofKind(msgs, kindError) {
-		if m.Body == body {
-			return errLine("", stopProtocol, m.Seq)
-		}
-	}
-	t.Fatalf("no error %q in %+v", body, msgs)
-	return ""
-}
-
 // launchesWith are the launches of name whose prompt holds text, in call order.
 func (h *harness) launchesWith(name, text string) []call {
 	var out []call
@@ -169,14 +135,6 @@ func (h *harness) callIndex(name, text string) int {
 		}
 	}
 	return -1
-}
-
-func wantErrors(t *testing.T, msgs []client.Message, want ...string) {
-	t.Helper()
-	got := errorBodies(msgs)
-	if slices.Compare(got, want) != 0 {
-		t.Fatalf("errors %q, want %q", got, want)
-	}
 }
 
 // promptStart is the start seq a discussion or stall prompt names.
@@ -519,7 +477,7 @@ func TestEarlyDoneWithAnOpenFindingExitsUnsettledAndAReplayMatches(t *testing.T)
 	if !unresolved(res.out) || strings.Count(res.stderr, eventLine("error", "class", classUnsettled, "seq", done.Seq)) != 1 {
 		t.Fatalf("out\n%s\nstderr\n%s", res.out, res.stderr)
 	}
-	unsettled := errLine("", classUnsettled, first(h.messages(name), "alpha", kindDone).Seq)
+	unsettled := fact("", classUnsettled, first(h.messages(name), "alpha", kindDone).Seq)
 	wantErrors(t, h.messages(name), unsettled)
 	for range 2 {
 		out, stderr, err := h.runBounded(h.continuing(name))
@@ -569,7 +527,7 @@ func TestFixedStoredAfterTheStoppingDoneDoesNotCount(t *testing.T) {
 	if !errors.Is(err, ErrUnresolved) || !out.stopIs(done.Seq, nil, []int64{f.Seq}) {
 		t.Fatalf("replay %v\n%s", err, out)
 	}
-	wantErrors(t, h.messages(name), errLine("", classUnsettled, first(msgs, "alpha", kindDone).Seq))
+	wantErrors(t, h.messages(name), fact("", classUnsettled, first(msgs, "alpha", kindDone).Seq))
 }
 
 // bravoFinds scripts bravo's review of the seat alpha's turn to every name as one finding.
@@ -594,8 +552,7 @@ func TestStanceWindowViolationsReportAndLeaveTheProposal(t *testing.T) {
 	cases := []struct {
 		name  string
 		setup func(h *harness)
-		// want is the error body, with %d for the offending seq when it has one.
-		want  string
+		// The error states class about from, and names from's first message of kind when kind is set.
 		class string
 		from  string
 		kind  string
@@ -606,7 +563,7 @@ func TestStanceWindowViolationsReportAndLeaveTheProposal(t *testing.T) {
 				h.script("charlie", on(promptDiscussion))
 				settles(h, abcRoster, "alpha", "charlie")
 			},
-			want: "charlie\nno stance", class: classNoStance, from: "charlie",
+			class: classNoStance, from: "charlie",
 		},
 		{
 			name: "two stances",
@@ -614,7 +571,7 @@ func TestStanceWindowViolationsReportAndLeaveTheProposal(t *testing.T) {
 				h.script("charlie", on(promptDiscussion, says(kindObject, abcRoster...), says(kindAgree, abcRoster...)))
 				settles(h, abcRoster, "alpha", "charlie")
 			},
-			want: "charlie\nextra stance", class: classExtraStance, from: "charlie",
+			class: classExtraStance, from: "charlie",
 		},
 		{
 			name: "stance from a member who is not the speaker",
@@ -624,7 +581,7 @@ func TestStanceWindowViolationsReportAndLeaveTheProposal(t *testing.T) {
 				}}
 				settles(h, abcRoster, "charlie", "alpha")
 			},
-			want: "charlie\nbad stance\nre %d", class: classBadStance, from: "charlie", kind: kindAgree,
+			class: classBadStance, from: "charlie", kind: kindAgree,
 		},
 		{
 			name: "proposer agree",
@@ -633,7 +590,7 @@ func TestStanceWindowViolationsReportAndLeaveTheProposal(t *testing.T) {
 				h.script("bravo", on(promptDiscussion, says(kindAgree, abcRoster...)), on(promptDiscussion, says(kindStand, abcRoster...)))
 				settles(h, abcRoster, "alpha", "charlie")
 			},
-			want: "bravo\nbad stance\nre %d", class: classBadStance, from: "bravo", kind: kindAgree,
+			class: classBadStance, from: "bravo", kind: kindAgree,
 		},
 		{
 			name: "stance with a wrong re",
@@ -641,7 +598,7 @@ func TestStanceWindowViolationsReportAndLeaveTheProposal(t *testing.T) {
 				h.script("charlie", on(promptDiscussion, withRe(says(kindAgree, abcRoster...), "1")))
 				settles(h, abcRoster, "alpha", "charlie")
 			},
-			want: "charlie\nbad stance\nre %d", class: classBadStance, from: "charlie", kind: kindAgree,
+			class: classBadStance, from: "charlie", kind: kindAgree,
 		},
 		{
 			name: "two stances, one with a wrong re",
@@ -649,7 +606,7 @@ func TestStanceWindowViolationsReportAndLeaveTheProposal(t *testing.T) {
 				h.script("charlie", on(promptDiscussion, withRe(says(kindAgree, abcRoster...), "$re"), withRe(says(kindObject, abcRoster...), "1")))
 				settles(h, abcRoster, "alpha", "charlie")
 			},
-			want: "charlie\nextra stance", class: classExtraStance, from: "charlie",
+			class: classExtraStance, from: "charlie",
 		},
 		{
 			name: "stand from a member who is not the proposer",
@@ -657,7 +614,7 @@ func TestStanceWindowViolationsReportAndLeaveTheProposal(t *testing.T) {
 				h.script("charlie", on(promptDiscussion, says(kindStand, abcRoster...)))
 				settles(h, abcRoster, "alpha", "charlie")
 			},
-			want: "charlie\nbad stance\nre %d", class: classBadStance, from: "charlie", kind: kindStand,
+			class: classBadStance, from: "charlie", kind: kindStand,
 		},
 	}
 	for _, tc := range cases {
@@ -670,10 +627,10 @@ func TestStanceWindowViolationsReportAndLeaveTheProposal(t *testing.T) {
 				t.Fatalf("%v\n%s", res.err, res.out)
 			}
 			msgs := h.messages(name)
-			want, group := tc.want, eventLine("error", "class", tc.class, "member", tc.from)
+			want, group := fact(tc.from, tc.class, 0), eventLine("error", "class", tc.class, "member", tc.from)
 			if tc.kind != "" {
 				bad := first(msgs, tc.from, tc.kind)
-				want = fmt.Sprintf(tc.want, bad.Seq)
+				want.re = bad.Seq
 				group = eventLine("error", "class", tc.class, "member", tc.from, "seq", bad.Seq)
 			}
 			wantErrors(t, msgs, want)
@@ -721,14 +678,14 @@ func TestPassTakesEffectOnlyFromOneStanceToOneEligibleMember(t *testing.T) {
 				t.Fatalf("%v\n%s", res.err, res.out)
 			}
 			msgs := h.messages(name)
-			var want []string
+			var want []errorFact
 			for _, p := range ofKind(msgs, kindPass) {
 				if len(want) < tc.bad {
-					want = append(want, "charlie\nbad pass\nre "+seqOf(p))
+					want = append(want, fact("charlie", classBadPass, p.Seq))
 				}
 			}
 			if tc.next == "delta" && tc.launch[0].Kind == kindPass {
-				want = append([]string{"charlie\nno stance"}, want...)
+				want = append([]errorFact{fact("charlie", classNoStance, 0)}, want...)
 			}
 			wantErrors(t, msgs, want...)
 			a, d := h.callIndex("alpha", promptDiscussion), h.callIndex("delta", promptDiscussion)
@@ -755,7 +712,7 @@ func TestPassOutsideADiscussionLaunchIsReported(t *testing.T) {
 		t.Fatalf("%v\n%s", res.err, res.out)
 	}
 	msgs := h.messages(name)
-	wantErrors(t, msgs, "bravo\nbad pass\nre "+seqOf(first(msgs, "bravo", kindPass)))
+	wantErrors(t, msgs, fact("bravo", classBadPass, first(msgs, "bravo", kindPass).Seq))
 }
 
 func TestTimedOutFinderHandsTheFixToTheSeatAndASecondMissStops(t *testing.T) {
@@ -783,7 +740,7 @@ func TestTimedOutFinderHandsTheFixToTheSeatAndASecondMissStops(t *testing.T) {
 			if res.err == nil || res.err.Error() != classNoFix || res.out.outcome() != "error" {
 				t.Fatalf("%v\n%s", res.err, res.out)
 			}
-			if !strings.Contains(res.stderr, eventLine("error", "class", "no fix", "member", "alpha")) || countBody(msgs, "alpha\nno fix") != 1 {
+			if !strings.Contains(res.stderr, eventLine("error", "class", "no fix", "member", "alpha")) || !slices.Contains(facts(msgs), fact("alpha", classNoFix, 0)) {
 				t.Fatalf("no fix not reported\n%s", res.out)
 			}
 			if c, _ := h.chat(name); c.Status != "open" {
@@ -826,10 +783,10 @@ func TestExtendRefreshesLiveNamesAndReportsTheRest(t *testing.T) {
 		t.Fatalf("extends %+v", ext)
 	}
 	wantErrors(t, msgs,
-		errLine("delta", classProcessExit, 0),
-		errLine("alpha", classBadExtend, ext[0].Seq),
-		errLine("delta", classBadExtend, ext[1].Seq),
-		errLine("zed", classBadExtend, ext[1].Seq),
+		fact("delta", classProcessExit, 0),
+		fact("alpha", classBadExtend, ext[0].Seq),
+		fact("delta", classBadExtend, ext[1].Seq),
+		fact("zed", classBadExtend, ext[1].Seq),
 	)
 	if !strings.Contains(res.stderr, eventLine("error", "class", classProcessExit, "member", "delta")) {
 		t.Fatalf("no timeout event\n%s", res.stderr)
@@ -855,7 +812,7 @@ func TestDeadlockOutsideAStallLaunchIsReportedAndHaltsNothing(t *testing.T) {
 	}
 	msgs := h.messages(name)
 	dl := ofKind(msgs, kindDeadlock)
-	wantErrors(t, msgs, "charlie\nbad deadlock\nre "+seqOf(dl[0]), "alpha\nbad deadlock\nre "+seqOf(dl[1]))
+	wantErrors(t, msgs, fact("charlie", classBadDeadlock, dl[0].Seq), fact("alpha", classBadDeadlock, dl[1].Seq))
 	if len(h.recordsOf(name).halts) != 0 || !strings.Contains(res.stderr, eventLine("error", "class", "bad deadlock", "member", "charlie", "seq", seqOf(dl[0]))) {
 		t.Fatalf("out\n%s", res.out)
 	}
@@ -880,7 +837,7 @@ func TestSeatThatTimesOutInItsStallLaunchHandsTheStallToTheBackup(t *testing.T) 
 		t.Fatalf("stall launches %+v", h.calls())
 	}
 	msgs := h.messages(name)
-	wantErrors(t, msgs, errLine("alpha", classProcessExit, 0))
+	wantErrors(t, msgs, fact("alpha", classProcessExit, 0))
 	if len(ofKind(msgs, kindSettled)) != 1 || len(h.recordsOf(name).halts) != 0 {
 		t.Fatalf("msgs %+v", msgs)
 	}
@@ -906,7 +863,7 @@ func TestStallLaunchWithNoSingleDecisionStopsWithTheChatOpen(t *testing.T) {
 				t.Fatalf("stderr\n%s", res.stderr)
 			}
 			msgs := h.messages(name)
-			wantErrors(t, msgs, "alpha\nno decision", protocolStopLine(t, msgs, "alpha\nno decision"))
+			wantErrors(t, msgs, fact("alpha", classNoDecision, 0), protocolStopOn(t, msgs, fact("alpha", classNoDecision, 0)))
 			if c, _ := h.chat(name); c.Status != "open" || len(h.recordsOf(name).halts) != 0 {
 				t.Fatalf("status %s", c.Status)
 			}
@@ -948,7 +905,7 @@ func TestReportLaunchWithNoDoneStopsWithTheChatOpen(t *testing.T) {
 		t.Fatalf("status %s", c.Status)
 	}
 	msgs := h.messages(name)
-	wantErrors(t, msgs, "alpha\nno report", protocolStopLine(t, msgs, "alpha\nno report"))
+	wantErrors(t, msgs, fact("alpha", classNoReport, 0), protocolStopOn(t, msgs, fact("alpha", classNoReport, 0)))
 }
 
 func TestFindingOutsideARunningSetIsReportedAndOpensNothing(t *testing.T) {
@@ -982,7 +939,7 @@ func TestFindingOutsideARunningSetIsReportedAndOpensNothing(t *testing.T) {
 	if outsider.Seq < first(msgs, "alpha", kindTurn).Seq {
 		t.Fatalf("charlie's finding came before the turn: %+v", msgs)
 	}
-	wantErrors(t, msgs, errLine("alpha", classBadFinding, none.Seq), errLine("charlie", classBadFinding, outsider.Seq))
+	wantErrors(t, msgs, fact("alpha", classBadFinding, none.Seq), fact("charlie", classBadFinding, outsider.Seq))
 	if len(ofKind(msgs, kindSettled)) != 0 || strings.Contains(res.stderr, " event=finding ") {
 		t.Fatalf("a bad finding opened a discussion\n%s", res.stderr)
 	}
@@ -1019,8 +976,16 @@ func (h *harness) reviewed() (turn, finding client.Message) {
 // storedErr stores an error from run in kept, as an earlier process would have, under tx.
 func (h *harness) storedErr(member, class string, re int64, tx string) client.Message {
 	h.t.Helper()
+	return h.storedErrWorded(fact(member, class, re), tx, fact(member, class, re).sentence())
+}
+
+// storedErrWorded is storedErr with body in place of this build's sentence.
+func (h *harness) storedErrWorded(f errorFact, tx, body string) client.Message {
+	h.t.Helper()
+	re := f.re
 	res := h.do("send", client.SendRequest{
-		Chat: "kept", From: fromRun, To: []string{fromOwner}, Body: errBody(member, class), TxID: tx, Kind: kindError, Re: &re,
+		Chat: "kept", From: fromRun, To: []string{fromOwner}, Body: body, TxID: tx, Kind: kindError, Re: &re,
+		Attributes: f.attributes(),
 	})
 	if res.Outcome != bus.OutcomeOK || res.Message == nil {
 		h.t.Fatalf("send error: %s", res.Reason)
@@ -1278,7 +1243,7 @@ func TestContinueAfterANoReplyErrorBeforeTheSetRecordStoresNoSecondError(t *test
 		t.Fatalf("%v\n%s", res.err, res.out)
 	}
 	msgs := h.messages("kept")
-	wantErrors(t, msgs, errLine("charlie", classNoReply, turn.Seq))
+	wantErrors(t, msgs, fact("charlie", classNoReply, turn.Seq))
 	if sets := h.recordsOf("kept").sets; len(sets) != 1 || sets[0].Turn != turn.Seq || sets[0].After < first(msgs, fromRun, kindError).Seq {
 		t.Fatalf("sets %+v", sets)
 	}
@@ -1467,7 +1432,7 @@ func TestContinueJudgesAStrayFromATurnLaunchedWhileALeftoverRuns(t *testing.T) {
 		t.Fatalf("%v\n%s", res.err, res.out)
 	}
 	msgs := h.messages("kept")
-	wantErrors(t, msgs, errLine("charlie", classBadStance, first(msgs, "charlie", kindAgree).Seq))
+	wantErrors(t, msgs, fact("charlie", classBadStance, first(msgs, "charlie", kindAgree).Seq))
 }
 
 func TestContinueAfterAHaltRecordReportsAgainAndNothingElse(t *testing.T) {
@@ -1507,30 +1472,23 @@ func TestRejectedMemberDeadlockBeforeARestartDoesNotEndTheRun(t *testing.T) {
 	if len(h.recordsOf("kept").halts) != 0 || len(ofKind(msgs, kindSettled)) != 1 {
 		t.Fatalf("msgs %+v", msgs)
 	}
-	wantErrors(t, msgs, errLine("charlie", classBadDeadlock, dl.Seq))
+	wantErrors(t, msgs, fact("charlie", classBadDeadlock, dl.Seq))
 }
 
-func TestContinueDoesNotReportAStoredBadFindingAgain(t *testing.T) {
-	for _, stored := range []bool{true, false} {
-		t.Run(fmt.Sprintf("stored %v", stored), func(t *testing.T) {
-			h := newHarness(t)
-			h.keptMembers(abcRoster...)
-			h.send("kept", "alpha", kindTurn, "review", []string{"bravo"}, parallel)
-			bad := h.send("kept", "charlie", kindFinding, "not mine", abcRoster)
-			if stored {
-				h.storedErr("charlie", classBadFinding, bad.Seq, "bad finding/charlie/"+seqOf(bad))
-			}
-			h.send("kept", "bravo", kindSay, "clean", []string{"alpha"})
-			h.script("alpha", on(promptFollow, says(kindDone, "owner")))
-			res := h.playKept()
-			if res.err != nil {
-				t.Fatalf("%v\n%s", res.err, res.out)
-			}
-			wantErrors(t, h.messages("kept"), errLine("charlie", classBadFinding, bad.Seq))
-			if got := strings.Contains(res.stderr, `event=error class="bad finding"`); got == stored {
-				t.Fatalf("error group %v\n%s", got, res.out)
-			}
-		})
+func TestContinueReportsABadFindingNoEarlierRunReported(t *testing.T) {
+	h := newHarness(t)
+	h.keptMembers(abcRoster...)
+	h.send("kept", "alpha", kindTurn, "review", []string{"bravo"}, parallel)
+	bad := h.send("kept", "charlie", kindFinding, "not mine", abcRoster)
+	h.send("kept", "bravo", kindSay, "clean", []string{"alpha"})
+	h.script("alpha", on(promptFollow, says(kindDone, "owner")))
+	res := h.playKept()
+	if res.err != nil {
+		t.Fatalf("%v\n%s", res.err, res.out)
+	}
+	wantErrors(t, h.messages("kept"), fact("charlie", classBadFinding, bad.Seq))
+	if n := strings.Count(res.stderr, eventLine("error", "class", classBadFinding, "member", "charlie", "seq", bad.Seq)); n != 1 {
+		t.Fatalf("error events %d\n%s", n, res.stderr)
 	}
 }
 
@@ -1596,7 +1554,7 @@ func TestLaunchCapStopsADiscussionWithTheChatOpen(t *testing.T) {
 	if len(h.recordsOf(name).sets) != 1 || len(ofKind(msgs, kindSettled)) != 0 || h.launchCount() != 5 {
 		t.Fatalf("launches %d msgs %+v", h.launchCount(), msgs)
 	}
-	wantErrors(t, msgs, classLaunchCap, protocolStopLine(t, msgs, classLaunchCap))
+	wantErrors(t, msgs, fact("", classLaunchCap, 0), protocolStopOn(t, msgs, fact("", classLaunchCap, 0)))
 	if c, _ := h.chat(name); c.Status != "open" {
 		t.Fatalf("status %s", c.Status)
 	}
@@ -1615,7 +1573,7 @@ func TestMemberLostBelowTheMinimumStopsADiscussion(t *testing.T) {
 	if len(ofKind(msgs, kindSettled)) != 0 || len(h.launchesWith("bravo", promptFix))+len(h.launchesWith("bravo", promptStall)) != 0 {
 		t.Fatalf("calls %+v", h.calls())
 	}
-	wantErrors(t, msgs, errLine("alpha", classProcessExit, 0), classBelowMinimum, protocolStopLine(t, msgs, classBelowMinimum))
+	wantErrors(t, msgs, fact("alpha", classProcessExit, 0), fact("", classBelowMinimum, 0), protocolStopOn(t, msgs, fact("", classBelowMinimum, 0)))
 	if c, _ := h.chat(name); c.Status != "open" {
 		t.Fatalf("status %s", c.Status)
 	}
@@ -1637,7 +1595,7 @@ func TestFailedDiscussionLaunchKeepsItsStanceAndReportsOnlyTheExit(t *testing.T)
 	if len(ofKind(msgs, kindSettled)) != 1 {
 		t.Fatalf("msgs %+v", msgs)
 	}
-	wantErrors(t, msgs, errLine("charlie", classProcessExit, 0))
+	wantErrors(t, msgs, fact("charlie", classProcessExit, 0))
 }
 
 func TestFailedDiscussionLaunchReportsOnlyAnInvalidStance(t *testing.T) {
@@ -1659,9 +1617,9 @@ func TestFailedDiscussionLaunchReportsOnlyAnInvalidStance(t *testing.T) {
 				t.Fatalf("%v\n%s", res.err, res.out)
 			}
 			msgs := h.messages(name)
-			want := []string{errLine("charlie", classProcessExit, 0)}
+			want := []errorFact{fact("charlie", classProcessExit, 0)}
 			if tc.stance != "" {
-				want = append(want, errLine("charlie", classBadStance, first(msgs, "charlie", tc.stance).Seq))
+				want = append(want, fact("charlie", classBadStance, first(msgs, "charlie", tc.stance).Seq))
 			}
 			wantErrors(t, msgs, want...)
 		})
@@ -1771,7 +1729,7 @@ func TestAcceptedPassAndExtendCountTowardTheTurnCap(t *testing.T) {
 			t.Fatalf("%v\n%s", res.err, res.out)
 		}
 		msgs := h.messages(name)
-		wantErrors(t, msgs, classTurnCap, protocolStopLine(t, msgs, classTurnCap))
+		wantErrors(t, msgs, fact("", classTurnCap, 0), protocolStopOn(t, msgs, fact("", classTurnCap, 0)))
 	})
 	t.Run("extend", func(t *testing.T) {
 		h := newHarness(t)
@@ -1783,7 +1741,7 @@ func TestAcceptedPassAndExtendCountTowardTheTurnCap(t *testing.T) {
 			t.Fatalf("%v\n%s", res.err, res.out)
 		}
 		msgs := h.messages(name)
-		wantErrors(t, msgs, classTurnCap, protocolStopLine(t, msgs, classTurnCap))
+		wantErrors(t, msgs, fact("", classTurnCap, 0), protocolStopOn(t, msgs, fact("", classTurnCap, 0)))
 	})
 	t.Run("extend that refreshes nobody", func(t *testing.T) {
 		h := newHarness(t)
@@ -1795,7 +1753,7 @@ func TestAcceptedPassAndExtendCountTowardTheTurnCap(t *testing.T) {
 			t.Fatalf("%v\n%s", res.err, res.out)
 		}
 		msgs := h.messages(name)
-		wantErrors(t, msgs, errLine("zulu", classBadExtend, first(msgs, "alpha", kindExtend).Seq), classTurnCap, protocolStopLine(t, msgs, classTurnCap))
+		wantErrors(t, msgs, fact("zulu", classBadExtend, first(msgs, "alpha", kindExtend).Seq), fact("", classTurnCap, 0), protocolStopOn(t, msgs, fact("", classTurnCap, 0)))
 	})
 }
 
@@ -1913,11 +1871,11 @@ func TestGroupingDropsComeOnlyFromAnAcceptedAggregate(t *testing.T) {
 				t.Fatalf("settled %+v", settled)
 			}
 			// Each aggregate the seat stored is reported on its own seq. A missing aggregate is reported once with no seq.
-			want := []string{errLine("alpha", tc.class, 0)}
+			want := []errorFact{fact("alpha", tc.class, 0)}
 			if tc.atSeq {
 				want = nil
 				for _, a := range ofKind(msgs, kindAggregate) {
-					want = append(want, errLine("alpha", tc.class, a.Seq))
+					want = append(want, fact("alpha", tc.class, a.Seq))
 				}
 			}
 			wantErrors(t, msgs, want...)
@@ -1971,7 +1929,7 @@ func TestRecipientThatSendsNothingIsReportedAndNamedInTheFollowUp(t *testing.T) 
 	}
 	msgs := h.messages(name)
 	turn := first(msgs, "alpha", kindTurn)
-	wantErrors(t, msgs, errLine("charlie", classNoReply, turn.Seq))
+	wantErrors(t, msgs, fact("charlie", classNoReply, turn.Seq))
 	if e := first(msgs, fromRun, kindError); e.Seq > h.recordsOf(name).sets[0].After {
 		t.Fatalf("no reply %d after the set record", e.Seq)
 	}

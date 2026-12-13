@@ -273,7 +273,7 @@ func TestStatusShowsOnlyAStopErrorNewerThanTheRecordedDone(t *testing.T) {
 	h.keptChat(abcRoster...)
 	stopError := func(class string) client.Message {
 		t.Helper()
-		res := h.do("send", client.SendRequest{Chat: "kept", From: fromRun, To: []string{fromOwner}, Body: class, TxID: class, Kind: kindError})
+		res := h.do("send", client.SendRequest{Chat: "kept", From: fromRun, To: []string{fromOwner}, Body: "stopped", TxID: class, Kind: kindError, Attributes: fact("", class, 0).attributes()})
 		if res.Outcome != bus.OutcomeOK || res.Message == nil {
 			t.Fatal(res.Reason)
 		}
@@ -289,7 +289,7 @@ func TestStatusShowsOnlyAStopErrorNewerThanTheRecordedDone(t *testing.T) {
 	if st.StopError != nil || st.Stop == nil || st.Stop.Done != done.Seq || st.Stop.Outcome != outcomeDone {
 		t.Fatalf("older than the done: stop %+v stop error %+v", st.Stop, st.StopError)
 	}
-	h.send("kept", "alpha", kindError, stopSignal, []string{"owner"})
+	h.send("kept", "alpha", kindError, "stopped", []string{"owner"}, fact("", stopSignal, 0).attributes()...)
 	newer := stopError(stopSignal)
 	if st := h.status("kept"); st.StopError == nil || *st.StopError != (StopError{Class: stopSignal, Seq: newer.Seq}) || st.Newest != newer.Seq {
 		t.Fatalf("newer than the done: %+v newest %d", st.StopError, st.Newest)

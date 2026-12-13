@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/p3bot/hotseat/internal/bus"
 	"github.com/p3bot/hotseat/internal/client"
 )
 
@@ -528,7 +529,7 @@ func (e *engine) protocolErr(member, class string, re int64) error {
 }
 
 // factErr sends a finding-protocol error under tx, a transaction id derived from its fact.
-// A continuation that meets the same fact again gets the stored error back.
+// A continuation that meets the same fact again keeps the stored error.
 func (e *engine) factErr(member, class string, re int64, tx string) error {
 	_, _, err := e.storeErr(member, class, re, tx)
 	return err
@@ -537,32 +538,49 @@ func (e *engine) factErr(member, class string, re int64, tx string) error {
 // storeErr sends an error from run to owner and returns its seq and whether the bus stored a new message.
 // re is the message it concerns, or zero. An empty tx mints a random transaction id.
 // Each newly stored error writes one error event, so a fact met again on a continuation writes none.
+// Another build may word the same fact differently, so a key conflict with a stored copy of the fact is that copy.
 func (e *engine) storeErr(member, class string, re int64, tx string) (int64, bool, error) {
-	seq, fresh, err := e.send(post{kind: kindError, from: fromRun, to: []string{fromOwner}, body: errBody(member, class), re: re, tx: tx})
+	f := errorFact{class: class, member: member, re: re}
+	seq, fresh, err := e.send(post{kind: kindError, from: fromRun, to: []string{fromOwner}, body: f.sentence(), re: re, tx: tx, attrs: f.attributes()})
+	if tx != "" && refusedFor(err, bus.ReasonKeyConflict) {
+		stored, ok, rerr := e.storedFact(f, tx)
+		if rerr != nil {
+			return 0, false, rerr
+		}
+		if ok {
+			return stored, false, nil
+		}
+	}
 	if err == nil && fresh {
-		e.errEvent(member, class, re)
+		e.errEvent(f)
 	}
 	return seq, fresh, err
 }
 
-// errEvent writes the event of an error run sent: its class, the member, and the message it concerns.
-func (e *engine) errEvent(member, class string, re int64) {
-	args := []any{"class", class}
-	if member != "" {
-		args = append(args, "member", member)
+// storedFact returns the seq of the error stored under tx when it states f.
+func (e *engine) storedFact(f errorFact, tx string) (int64, bool, error) {
+	msgs, err := e.readOn(e.root, 0, []string{kindError})
+	if err != nil {
+		return 0, false, err
 	}
-	if re > 0 {
-		args = append(args, "seq", re)
+	for _, m := range msgs {
+		if got, ok := factOf(m); ok && m.TxID == tx && got == f {
+			return m.Seq, true, nil
+		}
 	}
-	e.events.Info("error", args...)
+	return 0, false, nil
 }
 
-// errBody is the error layout: the member and the class, or the class alone. The message it concerns is its re.
-func errBody(member, class string) string {
-	if member == "" {
-		return class
+// errEvent writes the event of an error run sent: its class, the member, and the message it concerns.
+func (e *engine) errEvent(f errorFact) {
+	args := []any{"class", f.class}
+	if f.member != "" {
+		args = append(args, "member", f.member)
 	}
-	return member + "\n" + class
+	if f.re > 0 {
+		args = append(args, "seq", f.re)
+	}
+	e.events.Info("error", args...)
 }
 
 // factTx is the transaction id of an error a continuation can meet again: the class and the parts of its fact, joined by slashes.
@@ -572,12 +590,13 @@ func factTx(class string, parts ...string) string {
 
 // post is one message run sends. A zero re sends none, and an empty tx mints a random transaction id.
 type post struct {
-	kind string
-	from string
-	to   []string
-	body string
-	re   int64
-	tx   string
+	kind  string
+	from  string
+	to    []string
+	body  string
+	re    int64
+	tx    string
+	attrs []client.Attribute
 }
 
 // send sends p and returns the stored seq and whether the bus stored a new message.
@@ -591,13 +610,14 @@ func (e *engine) send(p post) (int64, bool, error) {
 		}
 	}
 	req := client.SendRequest{
-		Chat:   e.name,
-		From:   p.from,
-		To:     p.to,
-		Body:   p.body,
-		TxID:   tx,
-		Kind:   p.kind,
-		Holder: e.holder,
+		Chat:       e.name,
+		From:       p.from,
+		To:         p.to,
+		Body:       p.body,
+		TxID:       tx,
+		Kind:       p.kind,
+		Attributes: p.attrs,
+		Holder:     e.holder,
 	}
 	if p.re > 0 {
 		req.Re = &p.re

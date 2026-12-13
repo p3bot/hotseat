@@ -18,13 +18,7 @@ import (
 // badDones are the stored bad done errors of the chat name.
 func (h *harness) badDones(name string) []client.Message {
 	h.t.Helper()
-	var out []client.Message
-	for _, m := range ofKind(h.messages(name), kindError) {
-		if strings.HasSuffix(m.Body, "\n"+classBadDone) {
-			out = append(out, m)
-		}
-	}
-	return out
+	return ofClass(h.messages(name), classBadDone)
 }
 
 func (h *harness) wantStop(name string, done client.Message) {
@@ -111,10 +105,10 @@ func TestBackupDoneWhileTheSeatIsAliveIsOneBadDoneAndNeverStopsTheRun(t *testing
 		t.Fatalf("%v\n%s", res.err, res.out)
 	}
 	bad := h.badDones(name)
-	if len(bad) != 1 || bad[0].Body != errBody("bravo", classBadDone) || bad[0].Re == nil || *bad[0].Re != early.Seq ||
-		bad[0].From != fromRun || bad[0].TxID != "bad done/"+seqOf(early) {
+	if len(bad) != 1 || bad[0].TxID != "bad done/"+seqOf(early) {
 		t.Fatalf("bad dones %+v", bad)
 	}
+	wantErrors(t, bad, fact("bravo", classBadDone, early.Seq))
 	if group := eventLine("error", "class", "bad done", "member", "bravo", "seq", seqOf(early)); strings.Count(res.stderr, group) != 1 {
 		t.Fatalf("no single %q\n%s", group, res.out)
 	}
@@ -131,7 +125,8 @@ func TestContinuationSkipsADoneAStoredBadDoneNamesAndStoresNoSecondError(t *test
 	h.conduct("kept", func(holder string) {
 		res := h.do("send", client.SendRequest{
 			Chat: "kept", From: fromRun, To: []string{fromOwner}, Kind: kindError,
-			Body: errBody("bravo", classBadDone), Re: &re, TxID: factTx(classBadDone, seqOf(early)), Holder: holder,
+			Body: "worded by another build", Attributes: fact("bravo", classBadDone, re).attributes(),
+			Re: &re, TxID: factTx(classBadDone, seqOf(early)), Holder: holder,
 		})
 		if res.Outcome != bus.OutcomeOK {
 			t.Fatal(res.Reason)
@@ -244,23 +239,22 @@ func TestDecidedStopKeepsItsVerdictAndSilencesLaterDones(t *testing.T) {
 	}
 }
 
-func TestOnlyABadDoneExactlyAsRunStoresItRulesOutADone(t *testing.T) {
-	re := func(seq int64) *int64 { return &seq }
-	bad := func(seq int64, body, tx string) client.Message {
-		return client.Message{Seq: seq, From: fromRun, To: []string{fromOwner}, Kind: kindError, Body: body, Re: re(5), TxID: tx}
-	}
+func TestOnlyABadDoneStatingItsDoneAndSenderUnderItsDerivedIDRulesThatDoneOut(t *testing.T) {
 	tx := factTx(classBadDone, "5")
 	msgs := []client.Message{
 		{Seq: 4, From: "bravo", Kind: kindSay},
 		{Seq: 5, From: "bravo", Kind: kindDone},
-		bad(6, errBody("bravo", classBadDone), "x9"),
-		bad(7, errBody("charlie", classBadDone), tx),
-		{Seq: 8, From: fromRun, To: []string{fromOwner}, Kind: kindError, Body: errBody("bravo", classBadDone), Re: re(4), TxID: factTx(classBadDone, "4")},
+		factMessage(6, fact("bravo", classBadDone, 5), "x9"),
+		factMessage(7, fact("charlie", classBadDone, 5), tx),
+		factMessage(8, fact("bravo", classNoReply, 5), tx),
+		factMessage(9, fact("bravo", classBadDone, 4), factTx(classBadDone, "4")),
 	}
 	if got := ruledOutDones(msgs); len(got) != 0 {
 		t.Fatalf("rulings %v from errors run did not store", got)
 	}
-	msgs = append(msgs, bad(9, errBody("bravo", classBadDone), tx))
+	reworded := factMessage(10, fact("bravo", classBadDone, 5), tx)
+	reworded.Body = "worded by another build"
+	msgs = append(msgs, reworded)
 	if got := ruledOutDones(msgs); len(got) != 1 || got[0] != 5 {
 		t.Fatalf("rulings %v, want [5]", got)
 	}

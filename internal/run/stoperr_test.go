@@ -11,6 +11,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -20,33 +21,26 @@ import (
 	"github.com/p3bot/hotseat/internal/client"
 )
 
-// stopErrors are the stored errors whose body is a stop class.
+// stopErrors are the stored errors with a stop class.
 func stopErrors(msgs []client.Message) []client.Message {
 	var out []client.Message
 	for _, m := range ofKind(msgs, kindError) {
-		if strings.HasPrefix(m.Body, "stopped by ") {
+		if slices.ContainsFunc(attrValues(m, attrClass), func(class string) bool { return strings.HasPrefix(class, "stopped by ") }) {
 			out = append(out, m)
 		}
 	}
 	return out
 }
 
-// wantStopError fails unless the chat name holds exactly one stop error, from run to owner, whose body is class and whose re is re, or none for zero.
+// wantStopError fails unless the chat name holds exactly one stop error, from run to owner, whose class is class and whose re is re, or none for zero.
 func (h *harness) wantStopError(name, class string, re int64) {
 	h.t.Helper()
 	got := stopErrors(h.messages(name))
 	if len(got) != 1 {
 		h.t.Fatalf("stop errors %+v, want one %q", got, class)
 	}
-	m := got[0]
-	if m.Body != class || m.From != fromRun || len(m.To) != 1 || m.To[0] != fromOwner {
-		h.t.Fatalf("stop error %+v, want %q from run to owner", m, class)
-	}
-	switch {
-	case re == 0 && m.Re != nil:
-		h.t.Fatalf("stop error re %d, want none", *m.Re)
-	case re != 0 && (m.Re == nil || *m.Re != re):
-		h.t.Fatalf("stop error re %v, want %d", m.Re, re)
+	if f, ok := factOf(got[0]); !ok || f != fact("", class, re) {
+		h.t.Fatalf("stop error %+v, want %+v from run to owner", got[0], fact("", class, re))
 	}
 }
 
@@ -109,7 +103,7 @@ func TestRefusedMemberWriteStopsItsSiblingsAtOnceAndSaysStoppedByRefusalBeforeTh
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"outcome":"refused","reason":"`+bus.ReasonMemberMissing+`"}`)
 			return true
-		case path == bus.PathSend && bytes.Contains(body, []byte(stopRefusal)):
+		case path == bus.PathSend && bytes.Contains(body, []byte(`"value":"`+stopRefusal+`"`)):
 			order = append(order, "stop")
 		case path == bus.PathMember && bytes.Contains(body, []byte(`"name":"alpha"`)) && bytes.Contains(body, []byte(`"status":"`+statusTimedOut+`"`)):
 			order = append(order, "alpha reaped")
@@ -276,7 +270,7 @@ func TestLaunchCapWindDownThatAStoppingDoneClosesSaysNoStopAndExitsZero(t *testi
 	defer cancel()
 	ch := h.goRun(cctx, cfg)
 	name := h.waitName()
-	h.awaitBody(name, classLaunchCap)
+	h.awaitClass(name, classLaunchCap)
 	h.stillRunning(ch)
 	h.send(name, "alpha", kindDone, "finished", nil)
 	res := h.awaitRun(ch, 8*time.Second)
@@ -294,7 +288,7 @@ func TestLaunchCapHitByABootHandoffWithNothingInFlightNamesItsStoredErrorInTheSt
 	}
 	// A slow launch cap send leaves the wind-down without its error for a while after nothing is in flight.
 	addr := h.proxy(func(_ http.ResponseWriter, path string, body []byte) bool {
-		if path == bus.PathSend && bytes.Contains(body, []byte(`"body":"`+classLaunchCap+`"`)) {
+		if path == bus.PathSend && bytes.Contains(body, []byte(`"value":"`+classLaunchCap+`"`)) {
 			time.Sleep(300 * time.Millisecond)
 		}
 		return false
@@ -310,10 +304,5 @@ func TestLaunchCapHitByABootHandoffWithNothingInFlightNamesItsStoredErrorInTheSt
 	}
 	name := h.only().Name
 	msgs := h.messages(name)
-	wantErrors(t, msgs, errLine("alpha", classProcessExit, 0), classLaunchCap, protocolStopLine(t, msgs, classLaunchCap))
-	for _, m := range ofKind(msgs, kindError) {
-		if m.Body == classLaunchCap {
-			h.wantStopError(name, stopProtocol, m.Seq)
-		}
-	}
+	wantErrors(t, msgs, fact("alpha", classProcessExit, 0), fact("", classLaunchCap, 0), protocolStopOn(t, msgs, fact("", classLaunchCap, 0)))
 }

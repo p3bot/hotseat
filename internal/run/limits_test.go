@@ -9,6 +9,7 @@ package run
 import (
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -23,7 +24,7 @@ func (h *harness) awaitBody(name, part string) {
 	h.t.Helper()
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
-		if countBody(h.messages(name), part) > 0 {
+		if slices.ContainsFunc(h.messages(name), func(m client.Message) bool { return strings.Contains(m.Body, part) }) {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -208,7 +209,7 @@ func TestContinueWithStoredDoneAndDeadLeftoverUnderTheMinimumReportsDone(t *test
 	if got := h.memberStatus("kept", "bravo"); got != statusTimedOut {
 		t.Fatalf("bravo %s", got)
 	}
-	if countBody(h.messages("kept"), classBelowMinimum) != 0 {
+	if countClass(h.messages("kept"), classBelowMinimum) != 0 {
 		t.Fatalf("msgs %+v", h.messages("kept"))
 	}
 }
@@ -228,7 +229,7 @@ func TestContinueThatFindsTooFewLiveMembersStops(t *testing.T) {
 	if !out.endedBy(stopProtocol) || strings.Contains(stderr, " event=turn ") {
 		t.Fatalf("out %s\nstderr %s", out, stderr)
 	}
-	if countBody(h.messages("kept"), classBelowMinimum) != 1 {
+	if countClass(h.messages("kept"), classBelowMinimum) != 1 {
 		t.Fatalf("msgs %+v", h.messages("kept"))
 	}
 	if n := h.launchCount(); n != 0 {
@@ -250,7 +251,7 @@ func TestContinueAppliesTheMinimumToTheStoredRoster(t *testing.T) {
 	if res.err == nil || res.out.outcome() != outcomeError {
 		t.Fatalf("err %v\n%s", res.err, res.out)
 	}
-	if countBody(h.messages("kept"), classBelowMinimum) != 1 || h.launchCount() != 0 {
+	if countClass(h.messages("kept"), classBelowMinimum) != 1 || h.launchCount() != 0 {
 		t.Fatalf("msgs %+v calls %+v", h.messages("kept"), h.calls())
 	}
 	if chat, _ := h.chat("kept"); chat.Status == "closed" {
@@ -273,7 +274,7 @@ func TestMemberLostBelowMinimumLetsTheOtherFinishAndStops(t *testing.T) {
 	h.hold("bravo")
 	h.send(name, "alpha", "turn", "review", []string{"alpha", "bravo"}, parallel)
 	h.awaitStatus(name, "bravo", statusRunning)
-	h.awaitBody(name, classBelowMinimum)
+	h.awaitClass(name, classBelowMinimum)
 	if got := h.memberStatus(name, "alpha"); got != statusTimedOut {
 		t.Fatalf("alpha %s", got)
 	}
@@ -306,7 +307,7 @@ func TestMemberLostBelowMinimumLetsTheOtherFinishAndStops(t *testing.T) {
 		t.Fatalf("launches alpha %d bravo %d", a, b)
 	}
 	msgs := h.messages(name)
-	wantErrors(t, msgs, errLine("alpha", classProcessExit, 0), classBelowMinimum, protocolStopLine(t, msgs, classBelowMinimum))
+	wantErrors(t, msgs, fact("alpha", classProcessExit, 0), fact("", classBelowMinimum, 0), protocolStopOn(t, msgs, fact("", classBelowMinimum, 0)))
 	if chat, _ := h.chat(name); chat.Status == "closed" {
 		t.Fatal("closed")
 	}
@@ -330,7 +331,7 @@ func TestStoppingDoneDuringTheMinimumStopCloses(t *testing.T) {
 	h.hold("bravo")
 	h.send(name, "alpha", "turn", "review", []string{"bravo", "charlie"}, parallel)
 	h.awaitStatus(name, "bravo", statusRunning)
-	h.awaitBody(name, classBelowMinimum)
+	h.awaitClass(name, classBelowMinimum)
 	h.send(name, "alpha", "done", "finished", nil)
 	res := h.awaitRun(ch, 8*time.Second)
 	if res.err != nil {
@@ -345,7 +346,7 @@ func TestStoppingDoneDuringTheMinimumStopCloses(t *testing.T) {
 	if got := h.memberStatus(name, "bravo"); got != statusTimedOut {
 		t.Fatalf("bravo %s", got)
 	}
-	if countBody(h.messages(name), classBelowMinimum) != 1 {
+	if countClass(h.messages(name), classBelowMinimum) != 1 {
 		t.Fatalf("msgs %+v", h.messages(name))
 	}
 }
@@ -399,7 +400,7 @@ func TestLaunchCapStartsNoMoreAndAContinuationLaunchesAgain(t *testing.T) {
 	defer cancel()
 	ch := h.goRun(cctx, cfg)
 	name := h.waitName()
-	h.awaitBody(name, classLaunchCap)
+	h.awaitClass(name, classLaunchCap)
 	time.Sleep(300 * time.Millisecond)
 	h.stillRunning(ch)
 	if n := h.launchCount(); n != 2 {
@@ -427,7 +428,7 @@ func TestLaunchCapStartsNoMoreAndAContinuationLaunchesAgain(t *testing.T) {
 	if exited != 2 {
 		t.Fatalf("exited with a session %d", exited)
 	}
-	if countBody(h.messages(name), classLaunchCap) != 1 {
+	if countClass(h.messages(name), classLaunchCap) != 1 {
 		t.Fatalf("msgs %+v", h.messages(name))
 	}
 	if chat, _ := h.chat(name); chat.Status == "closed" {
@@ -496,7 +497,7 @@ func TestLaunchCapCountsTurnLaunchesAndWaitsForALeftover(t *testing.T) {
 	cctx, cancel := ctx()
 	defer cancel()
 	ch := h.goRun(cctx, cfg)
-	h.awaitBody("kept", classLaunchCap)
+	h.awaitClass("kept", classLaunchCap)
 	h.awaitStatus("kept", "bravo", statusExited)
 	time.Sleep(500 * time.Millisecond)
 	h.stillRunning(ch)
@@ -524,7 +525,7 @@ func TestLaunchCapCountsTurnLaunchesAndWaitsForALeftover(t *testing.T) {
 	if got := h.memberStatus("kept", "charlie"); got != statusExited {
 		t.Fatalf("charlie %s", got)
 	}
-	if countBody(h.messages("kept"), classLaunchCap) != 1 {
+	if countClass(h.messages("kept"), classLaunchCap) != 1 {
 		t.Fatalf("msgs %+v", h.messages("kept"))
 	}
 }
@@ -560,10 +561,10 @@ func TestActingSeatLostBelowMinimumQueuesNoHandoff(t *testing.T) {
 		t.Fatalf("handoff %v winding down %v", e.hasHandoff(), e.windingDown())
 	}
 	msgs := h.messages("kept")
-	if countBody(msgs, classProcessExit) != 1 || countBody(msgs, classBelowMinimum) != 1 {
+	if countClass(msgs, classProcessExit) != 1 || countClass(msgs, classBelowMinimum) != 1 {
 		t.Fatalf("msgs %+v", msgs)
 	}
-	if last := msgs[len(msgs)-1]; last.Body != classBelowMinimum {
+	if last := msgs[len(msgs)-1]; countClass([]client.Message{last}, classBelowMinimum) != 1 {
 		t.Fatalf("last %+v", last)
 	}
 }

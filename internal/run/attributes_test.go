@@ -7,7 +7,6 @@
 package run
 
 import (
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -26,7 +25,7 @@ func TestTurnWithoutExactlyOneValidModeIsBadTurn(t *testing.T) {
 	defer cancel()
 	ch := h.goRun(cctx, h.team("alpha", "alpha", "bravo"))
 	name := h.waitName()
-	var want []string
+	var want []errorFact
 	for _, attrs := range [][]client.Attribute{
 		nil,
 		{parallel, parallel},
@@ -36,7 +35,7 @@ func TestTurnWithoutExactlyOneValidModeIsBadTurn(t *testing.T) {
 	} {
 		// The old first line names a mode, and it is only text now.
 		bad := h.send(name, "alpha", kindTurn, "mode: parallel\nreview", []string{"bravo"}, attrs...)
-		want = append(want, errLine("", classBadTurn, bad.Seq))
+		want = append(want, fact("", classBadTurn, bad.Seq))
 		// A turn followed by another in the same read may be skipped as superseded, so each is rejected before the next.
 		deadline := time.Now().Add(8 * time.Second)
 		for countKind(h.messages(name), kindError) < len(want) && time.Now().Before(deadline) {
@@ -49,10 +48,7 @@ func TestTurnWithoutExactlyOneValidModeIsBadTurn(t *testing.T) {
 	if res.err != nil {
 		t.Fatalf("%v\n%s", res.err, res.out)
 	}
-	got := errorBodies(h.messages(name))
-	if !slices.Equal(got, want) {
-		t.Fatalf("errors %q, want %q", got, want)
-	}
+	wantErrors(t, h.messages(name), want...)
 	if n := len(h.launchesWith("bravo", promptTurn)); n != 0 {
 		t.Fatalf("%d launches for rejected turns", n)
 	}

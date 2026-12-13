@@ -247,7 +247,7 @@ func TestBackupActingAsSeatGetsTheDoneGrace(t *testing.T) {
 	name := h.waitName()
 	h.awaitJoined(name, "bravo")
 	deadline := time.Now().Add(8 * time.Second)
-	for time.Now().Before(deadline) && countBody(h.messages(name), classProcessExit) == 0 {
+	for time.Now().Before(deadline) && countClass(h.messages(name), classProcessExit) == 0 {
 		time.Sleep(20 * time.Millisecond)
 	}
 	if h.memberStatus(name, "alpha") != statusTimedOut {
@@ -535,7 +535,7 @@ func TestDoneSenderThatFailsInTheGraceHandsOffToNobody(t *testing.T) {
 		t.Fatalf("alpha %s", got)
 	}
 	msgs := h.messages(name)
-	if countBody(msgs, classProcessExit) != 1 || countBody(msgs, classNoBackup) != 0 {
+	if countClass(msgs, classProcessExit) != 1 || countClass(msgs, classNoBackup) != 0 {
 		t.Fatalf("msgs %+v", msgs)
 	}
 	for _, c := range h.calls() {

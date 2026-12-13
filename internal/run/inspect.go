@@ -138,8 +138,8 @@ func ReadStatus(ctx context.Context, address, token, chat string) (Status, error
 		st.Stop = l.stopResultOf(stop.Done)
 	}
 	for _, m := range msgs {
-		if isStopError(m) && (!stopped || m.Seq > stop.Done) && (st.StopError == nil || m.Seq > st.StopError.Seq) {
-			st.StopError = &StopError{Class: m.Body, Seq: m.Seq}
+		if class, ok := stopClassOf(m); ok && (!stopped || m.Seq > stop.Done) && (st.StopError == nil || m.Seq > st.StopError.Seq) {
+			st.StopError = &StopError{Class: class, Seq: m.Seq}
 		}
 	}
 	return st, nil

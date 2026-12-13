@@ -282,15 +282,16 @@ func runCommand(t *testing.T, args ...string) (string, string, error) {
 	return stdout.String(), stderr.String(), err
 }
 
-func sendAs(t *testing.T, ctx context.Context, addr, chat, from, kind string, to []string, body, key string) client.Message {
+func sendAs(t *testing.T, ctx context.Context, addr, chat, from, kind string, to []string, body, key string, attrs ...client.Attribute) client.Message {
 	t.Helper()
 	res, err := client.Do(ctx, addr, "send", "", client.SendRequest{
-		Chat: chat,
-		From: from,
-		To:   to,
-		Body: body,
-		TxID: key,
-		Kind: kind,
+		Chat:       chat,
+		From:       from,
+		To:         to,
+		Body:       body,
+		TxID:       key,
+		Kind:       kind,
+		Attributes: attrs,
 	})
 	if err != nil || res.Outcome != bus.OutcomeOK || res.Message == nil {
 		t.Fatalf("send %s: %v %+v", key, err, res)

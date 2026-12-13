@@ -16,7 +16,7 @@ import (
 	"github.com/p3bot/hotseat/internal/client"
 )
 
-// Stop classes are the body of the one error a run that held its lease sends to owner when it stops on an error.
+// Stop classes are the class of the one error a run that held its lease sends to owner when it stops on an error.
 const (
 	stopProtocol = "stopped by protocol"
 	stopRefusal  = "stopped by refusal"
@@ -29,10 +29,13 @@ const (
 
 var stopClasses = []string{stopProtocol, stopRefusal, stopCommand, stopBus, stopLease, stopSignal, stopRun}
 
-// isStopError reports whether m is laid out as the stop error a run sends: an error from run to owner alone whose
-// body is a stop class. The sender is caller-supplied, so this is a reading of the transcript, not proof of a run.
-func isStopError(m client.Message) bool {
-	return m.Kind == kindError && m.From == fromRun && slices.Equal(m.To, []string{fromOwner}) && slices.Contains(stopClasses, m.Body)
+// stopClassOf is the stop class of m. It is false unless m states a fact whose class is a stop class and names no member.
+func stopClassOf(m client.Message) (string, bool) {
+	f, ok := factOf(m)
+	if !ok || f.member != "" || !slices.Contains(stopClasses, f.class) {
+		return "", false
+	}
+	return f.class, true
 }
 
 // busError is a bus call that did not answer ok. Its text is the operation and the reason.
@@ -156,13 +159,15 @@ func (e *engine) sayStop(class string, re int64) {
 		_ = e.show(fmt.Errorf("send %s: %w", class, err))
 		return
 	}
+	f := errorFact{class: class, re: re}
 	req := client.SendRequest{
-		Chat: e.name,
-		From: fromRun,
-		To:   []string{fromOwner},
-		Body: class,
-		TxID: tx,
-		Kind: kindError,
+		Chat:       e.name,
+		From:       fromRun,
+		To:         []string{fromOwner},
+		Body:       f.sentence(),
+		TxID:       tx,
+		Kind:       kindError,
+		Attributes: f.attributes(),
 	}
 	if re > 0 {
 		req.Re = &re
@@ -177,5 +182,5 @@ func (e *engine) sayStop(class string, re int64) {
 		_ = e.show(err)
 		return
 	}
-	e.errEvent("", class, re)
+	e.errEvent(f)
 }

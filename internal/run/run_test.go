@@ -1084,14 +1084,9 @@ func TestLocatorFailureTextIsShownOnce(t *testing.T) {
 	if strings.Count(stderr, "no such field") != 1 || strings.Contains(out.String(), "no such field") {
 		t.Fatalf("out %s\nstderr %s", out, stderr)
 	}
-	var errBody string
-	for _, m := range h.messages(name) {
-		if m.Kind == kindError {
-			errBody += m.Body + "\n"
-		}
-	}
-	if !strings.Contains(errBody, classMissingSession) || strings.Contains(errBody, "no such field") {
-		t.Fatalf("error %q", errBody)
+	stored := fmt.Sprintf("%+v", ofKind(h.messages(name), kindError))
+	if countClass(h.messages(name), classMissingSession) == 0 || strings.Contains(stored, "no such field") {
+		t.Fatalf("errors %s", stored)
 	}
 }
 
@@ -1126,14 +1121,9 @@ func missingSessionTimesOutOneMember(t *testing.T, setup func(*harness)) {
 	if alpha := h.member(name, "alpha"); alpha.Status != statusTimedOut || bravo.Status != statusExited {
 		t.Fatalf("alpha %s bravo %s", alpha.Status, bravo.Status)
 	}
-	var errBody string
-	for _, m := range h.messages(name) {
-		if m.Kind == kindError {
-			errBody += m.Body + "\n"
-		}
-	}
-	if !strings.Contains(errBody, "alpha") || !strings.Contains(errBody, classMissingSession) || strings.Contains(errBody, "UNIQUEFRAGMENT") {
-		t.Fatalf("error %q", errBody)
+	stored := fmt.Sprintf("%+v", ofKind(h.messages(name), kindError))
+	if !slices.Contains(facts(h.messages(name)), fact("alpha", classMissingSession, 0)) || strings.Contains(stored, "UNIQUEFRAGMENT") {
+		t.Fatalf("errors %s", stored)
 	}
 	h.send(name, "alpha", "done", "yes", nil)
 	if err := <-errCh; err != nil {
@@ -1168,14 +1158,9 @@ func TestMemberStderrIsShownAndSessionTextIsNot(t *testing.T) {
 	if alpha := h.member(name, "alpha"); alpha.Status != statusTimedOut || bravo.Status != statusExited {
 		t.Fatalf("alpha %s bravo %s", alpha.Status, bravo.Status)
 	}
-	var errBody string
-	for _, m := range h.messages(name) {
-		if m.Kind == kindError {
-			errBody += m.Body + "\n"
-		}
-	}
-	if !strings.Contains(errBody, "alpha") || !strings.Contains(errBody, classProcessExit) || strings.Contains(errBody, "model failed") || strings.Contains(errBody, "UNIQUEFRAGMENT") {
-		t.Fatalf("error %q", errBody)
+	stored := fmt.Sprintf("%+v", ofKind(h.messages(name), kindError))
+	if !slices.Contains(facts(h.messages(name)), fact("alpha", classProcessExit, 0)) || strings.Contains(stored, "model failed") || strings.Contains(stored, "UNIQUEFRAGMENT") {
+		t.Fatalf("errors %s", stored)
 	}
 	h.send(name, "alpha", "done", "yes", nil)
 	if err := <-errCh; err != nil {
@@ -1260,15 +1245,8 @@ func TestParallelSerialBadTurnAndAct(t *testing.T) {
 	deadline = time.Now().Add(8 * time.Second)
 	var bad, act int
 	for time.Now().Before(deadline) {
-		bad, act = 0, 0
-		for _, m := range h.messages(name) {
-			if m.Kind == kindError && strings.Contains(m.Body, classBadTurn) {
-				bad++
-			}
-			if m.Kind == "act" {
-				act++
-			}
-		}
+		msgs := h.messages(name)
+		bad, act = countClass(msgs, classBadTurn), countKind(msgs, "act")
 		if bad >= 2 && act == 1 {
 			break
 		}
@@ -1317,7 +1295,7 @@ func TestFollowUpWaitsForBootstrapAndLimitSkipsIt(t *testing.T) {
 	}
 	deadline = time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
-		if countBody(h.messages(name), classProcessLimit) > 0 {
+		if countClass(h.messages(name), classProcessLimit) > 0 {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -1325,7 +1303,7 @@ func TestFollowUpWaitsForBootstrapAndLimitSkipsIt(t *testing.T) {
 	if len(launches(h.calls(), "alpha")) != 1 {
 		t.Fatalf("follow-up launched %d", len(launches(h.calls(), "alpha")))
 	}
-	if countBody(h.messages(name), classProcessLimit) == 0 || countBody(h.messages(name), "alpha") == 0 {
+	if !slices.Contains(facts(h.messages(name)), fact("alpha", classProcessLimit, 0)) {
 		t.Fatalf("msgs %+v", h.messages(name))
 	}
 	cancel()
@@ -1396,7 +1374,7 @@ func TestTimeoutIsStoredWhenActingSeatReadFails(t *testing.T) {
 	if h.member("kept", "bravo").Status != statusTimedOut {
 		t.Fatalf("bravo %s", h.member("kept", "bravo").Status)
 	}
-	if countBody(h.messages("kept"), classProcessLimit) != 1 {
+	if countClass(h.messages("kept"), classProcessLimit) != 1 {
 		t.Fatalf("msgs %+v", h.messages("kept"))
 	}
 }
@@ -1495,7 +1473,7 @@ func TestNoBackupLeavesTheChatOpen(t *testing.T) {
 	if chat.Status == "closed" {
 		t.Fatal("closed")
 	}
-	if countBody(h.messages(chat.Name), classNoBackup) == 0 {
+	if countClass(h.messages(chat.Name), classNoBackup) == 0 {
 		t.Fatalf("msgs %+v", h.messages(chat.Name))
 	}
 }
@@ -1832,7 +1810,7 @@ func TestHaltMarksAKilledMemberTimedOutWithoutHandoff(t *testing.T) {
 	if h.memberStatus(name, "bravo") != statusTimedOut {
 		t.Fatalf("bravo %s", h.memberStatus(name, "bravo"))
 	}
-	if countBody(h.messages(name), classProcessExit) != 0 || countBody(h.messages(name), classProcessLimit) != 0 {
+	if countClass(h.messages(name), classProcessExit) != 0 || countClass(h.messages(name), classProcessLimit) != 0 {
 		t.Fatalf("msgs %+v", h.messages(name))
 	}
 	if err := <-errCh; err != nil {
@@ -1877,7 +1855,7 @@ func TestResumeDoesNotReportARejectedTurnAgain(t *testing.T) {
 		}()
 		deadline := time.Now().Add(8 * time.Second)
 		for time.Now().Before(deadline) {
-			if countBody(h.messages("kept"), classBadTurn) >= want {
+			if countClass(h.messages("kept"), classBadTurn) >= want {
 				break
 			}
 			select {
@@ -1887,7 +1865,7 @@ func TestResumeDoesNotReportARejectedTurnAgain(t *testing.T) {
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
-		if n := countBody(h.messages("kept"), classBadTurn); n != want {
+		if n := countClass(h.messages("kept"), classBadTurn); n != want {
 			t.Fatalf("bad turn errors %d want %d msgs %+v", n, want, h.messages("kept"))
 		}
 		cancel()
@@ -1929,16 +1907,10 @@ func TestTurnCapStopsOnTheNextTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	msgs := h.messages(name)
-	if countBody(msgs, classBadTurn) != 1 || countBody(msgs, classTurnCap) != 1 {
+	if countClass(msgs, classBadTurn) != 1 || countClass(msgs, classTurnCap) != 1 {
 		t.Fatalf("msgs %+v", msgs)
 	}
-	var capped client.Message
-	for _, m := range ofKind(msgs, kindError) {
-		if m.Body == classTurnCap {
-			capped = m
-		}
-	}
-	h.wantStopError(name, stopProtocol, capped.Seq)
+	h.wantStopError(name, stopProtocol, ofClass(msgs, classTurnCap)[0].Seq)
 	chat, _ := h.chat(name)
 	if chat.Status == "closed" {
 		t.Fatal("closed")
@@ -1969,8 +1941,8 @@ func TestDefaultCapSkipsThe501stTurn(t *testing.T) {
 		t.Fatal("cap did not stop")
 	}
 	msgs := h.messages(name)
-	if countBody(msgs, classBadTurn) != DefaultMaxTurns || countBody(msgs, classTurnCap) != 1 {
-		t.Fatalf("bad %d cap %d", countBody(msgs, classBadTurn), countBody(msgs, classTurnCap))
+	if countClass(msgs, classBadTurn) != DefaultMaxTurns || countClass(msgs, classTurnCap) != 1 {
+		t.Fatalf("bad %d cap %d", countClass(msgs, classBadTurn), countClass(msgs, classTurnCap))
 	}
 	chat, _ := h.chat(name)
 	if chat.Status == "closed" {
@@ -2014,7 +1986,7 @@ func TestZeroTimeoutKeepsTheCapAndDropsTheProcessLimit(t *testing.T) {
 	if err := <-errCh; err == nil {
 		t.Fatal("cap did not stop")
 	}
-	if countBody(h.messages(name), classProcessLimit) != 0 || countBody(h.messages(name), classTurnCap) != 1 {
+	if countClass(h.messages(name), classProcessLimit) != 0 || countClass(h.messages(name), classTurnCap) != 1 {
 		t.Fatalf("msgs %+v", h.messages(name))
 	}
 }
@@ -2060,7 +2032,7 @@ func TestRestartDeadPidTimesOutBeforeLaunchAndLivePidIsWaited(t *testing.T) {
 	if h.member("review-ticket-foo-x234", "alpha").Status != statusTimedOut {
 		t.Fatalf("status %s", h.member("review-ticket-foo-x234", "alpha").Status)
 	}
-	if countBody(h.messages("review-ticket-foo-x234"), classProcessExit) == 0 {
+	if countClass(h.messages("review-ticket-foo-x234"), classProcessExit) == 0 {
 		t.Fatal("no error")
 	}
 	if len(launches(h.calls(), "alpha")) != 0 {
@@ -2139,7 +2111,7 @@ func TestResumeDoesNotAdoptOrSignalALiveProcessWhoseStartTokenDiffers(t *testing
 	if h.member("kept", "alpha").Status != statusTimedOut {
 		t.Fatalf("status %s", h.member("kept", "alpha").Status)
 	}
-	if countBody(h.messages("kept"), classProcessExit) == 0 {
+	if countClass(h.messages("kept"), classProcessExit) == 0 {
 		t.Fatalf("msgs %+v", h.messages("kept"))
 	}
 	if strings.Contains(out.String()+stderr, fmt.Sprint(pid)) || strings.Contains(out.String()+stderr, token) {
@@ -2194,7 +2166,7 @@ func TestForeignProcessLimitStopsTheProcess(t *testing.T) {
 	}()
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
-		if !alive(pid) && countBody(h.messages("kept"), classProcessLimit) > 0 {
+		if !alive(pid) && countClass(h.messages("kept"), classProcessLimit) > 0 {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -2216,7 +2188,7 @@ func TestForeignProcessLimitStopsTheProcess(t *testing.T) {
 	if h.member("kept", "alpha").Status != statusTimedOut {
 		t.Fatalf("status %s", h.member("kept", "alpha").Status)
 	}
-	if countBody(h.messages("kept"), classProcessLimit) == 0 {
+	if countClass(h.messages("kept"), classProcessLimit) == 0 {
 		t.Fatalf("msgs %+v", h.messages("kept"))
 	}
 	if strings.Contains(out, fmt.Sprint(pid)) {
@@ -2276,7 +2248,7 @@ func TestDoneDuringLivePidWaitStopsBeforeTheLimit(t *testing.T) {
 		if alive(pid) {
 			t.Fatal("left the process running")
 		}
-		if countBody(h.messages("kept"), classProcessLimit) != 0 {
+		if countClass(h.messages("kept"), classProcessLimit) != 0 {
 			t.Fatalf("msgs %+v", h.messages("kept"))
 		}
 		if out.outcome() != "done" {
@@ -2451,7 +2423,7 @@ func TestStoredDoneStopsALivePidWithoutASession(t *testing.T) {
 	if h.member("kept", "bravo").Status != statusExited {
 		t.Fatalf("bravo %s", h.member("kept", "bravo").Status)
 	}
-	if countBody(h.messages("kept"), classProcessLimit) != 0 || countBody(h.messages("kept"), classProcessExit) != 0 || len(launches(h.calls(), "alpha")) != 0 {
+	if countClass(h.messages("kept"), classProcessLimit) != 0 || countClass(h.messages("kept"), classProcessExit) != 0 || len(launches(h.calls(), "alpha")) != 0 {
 		t.Fatalf("msgs %+v calls %+v", h.messages("kept"), h.calls())
 	}
 	if out.outcome() != "done" || strings.Contains(out.String()+stderr, fmt.Sprint(pid)) {
@@ -2513,7 +2485,7 @@ func TestStoredDoneStopsALivePidWithASession(t *testing.T) {
 	if h.member("kept", "alpha").Status != statusExited {
 		t.Fatalf("alpha %s", h.member("kept", "alpha").Status)
 	}
-	if countBody(h.messages("kept"), classProcessExit) != 0 || countBody(h.messages("kept"), classProcessLimit) != 0 || len(launches(h.calls(), "alpha")) != 0 {
+	if countClass(h.messages("kept"), classProcessExit) != 0 || countClass(h.messages("kept"), classProcessLimit) != 0 || len(launches(h.calls(), "alpha")) != 0 {
 		t.Fatalf("msgs %+v calls %+v", h.messages("kept"), h.calls())
 	}
 	if strings.Contains(out.String()+stderr, "sess-alpha") || strings.Contains(out.String()+stderr, fmt.Sprint(pid)) {
@@ -2917,16 +2889,6 @@ func countKind(msgs []client.Message, kind string) int {
 	n := 0
 	for _, m := range msgs {
 		if m.Kind == kind {
-			n++
-		}
-	}
-	return n
-}
-
-func countBody(msgs []client.Message, part string) int {
-	n := 0
-	for _, m := range msgs {
-		if strings.Contains(m.Body, part) {
 			n++
 		}
 	}
