@@ -228,7 +228,7 @@ func settledBy(finding client.Message, kind, proposer string) string {
 	if kind == kindDismiss {
 		outcome = "dismissed"
 	}
-	return `Settled "` + finding.Body + `" (finding ` + seqOf(finding) + "): " + kind + " by " + proposer + " agreed, " + outcome + "."
+	return `Settled "` + finding.Body + `" (finding ` + seqOf(finding) + ") as proposed by " + proposer + " (" + kind + "): " + outcome + "."
 }
 
 // wantAnnounced fails unless msgs hold exactly one settled per settle record, from run to owner,

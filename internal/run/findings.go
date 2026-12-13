@@ -183,7 +183,7 @@ func announcement(s client.Settle, finding, proposer string) string {
 	if title := titleOf(finding); title != "" {
 		subject = fmt.Sprintf("\"%s\" (finding %d)", title, s.Finding)
 	}
-	return fmt.Sprintf("Settled %s: %s by %s agreed, %s.", subject, s.ProposalKind, proposer, outcome)
+	return fmt.Sprintf("Settled %s as proposed by %s (%s): %s.", subject, proposer, s.ProposalKind, outcome)
 }
 
 // maxTitle bounds a title in characters, because a body may be one line as long as the bus allows.

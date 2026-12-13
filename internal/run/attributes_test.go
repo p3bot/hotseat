@@ -88,11 +88,11 @@ func TestSettledNamesTheFindingTheProposalAndTheOutcome(t *testing.T) {
 	for _, tc := range []struct {
 		name, finding, kind, want string
 	}{
-		{"fix follows", "### Names drift\n\n- Category: gap", kindFinding, `Settled "Names drift" (finding 4): finding by bravo agreed, fix follows.`},
-		{"dismissed", "### Names drift\r\nmore", kindDismiss, `Settled "Names drift" (finding 4): dismiss by bravo agreed, dismissed.`},
-		{"first line with text", "\n###\nplain words", kindPropose, `Settled "plain words" (finding 4): propose by bravo agreed, fix follows.`},
-		{"no title", " \n#\n", kindFinding, "Settled finding 4: finding by bravo agreed, fix follows."},
-		{"long title is cut", long, kindFinding, `Settled "` + strings.Repeat("é", maxTitle) + `…" (finding 4): finding by bravo agreed, fix follows.`},
+		{"fix follows", "### Names drift\n\n- Category: gap", kindFinding, `Settled "Names drift" (finding 4) as proposed by bravo (finding): fix follows.`},
+		{"dismissed", "### Names drift\r\nmore", kindDismiss, `Settled "Names drift" (finding 4) as proposed by bravo (dismiss): dismissed.`},
+		{"first line with text", "\n###\nplain words", kindPropose, `Settled "plain words" (finding 4) as proposed by bravo (propose): fix follows.`},
+		{"no title", " \n#\n", kindFinding, "Settled finding 4 as proposed by bravo (finding): fix follows."},
+		{"long title is cut", long, kindFinding, `Settled "` + strings.Repeat("é", maxTitle) + `…" (finding 4) as proposed by bravo (finding): fix follows.`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := announcement(settleRec(4, 5, tc.kind, 6), tc.finding, "bravo")

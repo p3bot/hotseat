@@ -370,7 +370,7 @@ func TestMarkerAndAnnouncementMessagesAreNotState(t *testing.T) {
 		msg("b", kindFinding, "f", abc...),           // 2
 		msg("run", "discuss", "1"),                   // 3
 		msg("run", "issues", "1\n2"),                 // 4
-		withSeqRe(msg("run", kindSettled, `Settled "f" (finding 2): finding by b agreed, fix follows.`, "owner"), 2), // 5
+		withSeqRe(msg("run", kindSettled, `Settled "f" (finding 2) as proposed by b (finding): fix follows.`, "owner"), 2), // 5
 		msg("run", "halted", "2"), // 6
 	), records{})
 	if l.recorded(1) || l.isGrouped(1) {
