@@ -157,22 +157,32 @@ func newReadCmd() *cobra.Command {
 	var to oneString
 	var kinds []string
 	var cursor, limit int64
+	var threads seqList
 	cmd := newChatVerb("read <name>", "Read messages after a cursor", `Print the messages after --cursor, oldest first, at most --limit, up to
 `+strconv.Itoa(bus.MaxReadLimit)+`. more: true means another page follows. Pass the last seq printed as
-the next --cursor.`, `  hotseat chat read job
-  hotseat chat read job --cursor 40 --limit 50 --to bob --kind say`, chatArgs("name"), func(cmd *cobra.Command, args []string) error {
+the next --cursor.
+
+--thread <seq> reads a thread: the message at that seq and every message
+whose re chain reaches it, in seq order. Repeat it to read several threads
+as one page, each message once. With no --to it includes your own messages
+and messages addressed to others. --cursor, --limit, --to, and --kind filter
+a thread as they filter any read, and apply to the root too.`, `  hotseat chat read job
+  hotseat chat read job --cursor 40 --limit 50 --to bob --kind say
+  hotseat chat read job --thread 7 --thread 9 --limit 200`, chatArgs("name"), func(cmd *cobra.Command, args []string) error {
 		return call(cmd, "read", client.ReadRequest{
-			Chat:   args[0],
-			Cursor: cursor,
-			Limit:  limit,
-			Name:   to.value(),
-			Kinds:  changedKinds(cmd, kinds),
+			Chat:    args[0],
+			Cursor:  cursor,
+			Limit:   limit,
+			Name:    to.value(),
+			Kinds:   changedKinds(cmd, kinds),
+			Threads: threads,
 		})
 	})
 	cmd.Flags().Int64Var(&cursor, "cursor", 0, "last finished sequence; 0 has seen nothing")
 	cmd.Flags().Int64Var(&limit, "limit", defaultReadLimit, "maximum number of messages")
 	cmd.Flags().Var(&to, "to", "keep messages addressed to this participant; one value; omit to read every message")
 	cmd.Flags().StringArrayVar(&kinds, "kind", nil, "kind to keep; repeat to list more than one; omit to keep every kind")
+	cmd.Flags().Var(&threads, "thread", "root seq of a thread to read; repeat to read more than one; omit to read every thread")
 	return cmd
 }
 
@@ -272,6 +282,28 @@ func (s *oneString) value() *string {
 	}
 	v := s.v
 	return &v
+}
+
+// seqList is a repeatable integer flag. Each use adds one value, and a comma is not a separator.
+type seqList []int64
+
+func (l *seqList) String() string {
+	parts := make([]string, len(*l))
+	for i, n := range *l {
+		parts[i] = strconv.FormatInt(n, 10)
+	}
+	return strings.Join(parts, ",")
+}
+
+func (l *seqList) Type() string { return "seq" }
+
+func (l *seqList) Set(v string) error {
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil {
+		return errors.New("must be an integer")
+	}
+	*l = append(*l, n)
+	return nil
 }
 
 // addAddress declares --address on a command that is not under chat.

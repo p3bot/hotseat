@@ -367,11 +367,12 @@ func (s *server) handleMessages(w http.ResponseWriter, r *http.Request) {
 func (s *server) handleRead(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	var req struct {
-		Chat   *string         `json:"chat"`
-		Cursor *int64          `json:"cursor"`
-		Limit  *int64          `json:"limit"`
-		Name   *string         `json:"name"`
-		Kinds  json.RawMessage `json:"kinds"`
+		Chat    *string         `json:"chat"`
+		Cursor  *int64          `json:"cursor"`
+		Limit   *int64          `json:"limit"`
+		Name    *string         `json:"name"`
+		Kinds   json.RawMessage `json:"kinds"`
+		Threads json.RawMessage `json:"threads"`
 	}
 	if !s.decode(w, r, "read", "", start, &req) {
 		return
@@ -396,7 +397,18 @@ func (s *server) handleRead(w http.ResponseWriter, r *http.Request) {
 		s.finish(w, "read", chat, start, res, rerr)
 		return
 	}
-	res, err := s.svc.Read(r.Context(), chat, *req.Cursor, int(*req.Limit), name, hasName, kinds, hasKinds)
+	threads, hasThreads, err := parseThreads(req.Threads)
+	if err != nil {
+		res, rerr := asRefused(err)
+		s.finish(w, "read", chat, start, res, rerr)
+		return
+	}
+	res, err := s.svc.Read(r.Context(), chat, readQuery{
+		filter:  filter{name: name, hasName: hasName, kinds: kinds, hasKinds: hasKinds},
+		cursor:  *req.Cursor,
+		limit:   int(*req.Limit),
+		threads: threads, hasThreads: hasThreads,
+	})
 	s.finish(w, "read", chat, start, res, err)
 }
 
@@ -430,7 +442,7 @@ func (s *server) handleWait(w http.ResponseWriter, r *http.Request) {
 		s.finish(w, "wait", chat, start, res, rerr)
 		return
 	}
-	res, err := s.svc.Wait(r.Context(), chat, *req.Cursor, name, hasName, kinds, hasKinds, limit)
+	res, err := s.svc.Wait(r.Context(), chat, *req.Cursor, filter{name: name, hasName: hasName, kinds: kinds, hasKinds: hasKinds}, limit)
 	s.finish(w, "wait", chat, start, res, err)
 }
 

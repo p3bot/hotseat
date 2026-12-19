@@ -551,6 +551,36 @@ func TestReadOmitsANilName(t *testing.T) {
 	}
 }
 
+func TestReadSendsThreadsOnlyWhenRootsAreGiven(t *testing.T) {
+	var got []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var err error
+		got, err = io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		_, _ = io.WriteString(w, `{"outcome":"ok","messages":[]}`)
+	}))
+	defer srv.Close()
+	addr := srv.Listener.Addr().String()
+	for _, tc := range []struct {
+		threads []int64
+		want    string
+	}{
+		{nil, ""},
+		{[]int64{}, ""},
+		{[]int64{7, 9}, `"threads":[7,9]`},
+	} {
+		if _, err := Do(context.Background(), addr, "read", "", ReadRequest{Chat: "job", Limit: 2, Threads: tc.threads}); err != nil {
+			t.Fatal(err)
+		}
+		if tc.want == "" && bytes.Contains(got, []byte(`"threads"`)) || tc.want != "" && !bytes.Contains(got, []byte(tc.want)) {
+			t.Fatalf("threads %v body %s", tc.threads, got)
+		}
+	}
+}
+
 func TestTokenHeaderIsRetriedWithTheSameValue(t *testing.T) {
 	const token = "hstk-7f3c9a1e4b26"
 	var mu sync.Mutex

@@ -433,12 +433,14 @@ type SendRequest struct {
 // ReadRequest is the read body. A nil Name omits the field.
 // A pointer to an empty string sends that empty name.
 // A nil Kinds omits the field. A pointer to an empty slice sends an empty array.
+// Threads holds thread root seqs. An empty Threads omits the field.
 type ReadRequest struct {
-	Chat   string    `json:"chat"`
-	Cursor int64     `json:"cursor"`
-	Limit  int64     `json:"limit"`
-	Name   *string   `json:"name,omitempty"`
-	Kinds  *[]string `json:"kinds,omitempty"`
+	Chat    string    `json:"chat"`
+	Cursor  int64     `json:"cursor"`
+	Limit   int64     `json:"limit"`
+	Name    *string   `json:"name,omitempty"`
+	Kinds   *[]string `json:"kinds,omitempty"`
+	Threads []int64   `json:"threads,omitempty"`
 }
 
 // WaitRequest is the wait body. A nil Name, Deadline, or Kinds omits that field.

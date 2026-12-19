@@ -9,6 +9,8 @@ package bus
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -135,53 +137,96 @@ func parseDeadline(raw json.RawMessage) (waitLimit, error) {
 
 // decideWait reports the wait result. pending is true when the caller must block.
 // msgs are the messages with seq greater than the cursor, oldest first.
-// Chat status is not an end. A wait ends on a match.
-func decideWait(msgs []store.Message, name string, hasName bool, kinds []string, hasKinds bool) (Result, bool) {
-	if !hasName {
-		for _, m := range msgs {
-			if !kindListed(m.Kind, kinds, hasKinds) {
-				continue
-			}
-			return Result{
-				Outcome:  OutcomeOK,
-				Messages: []store.Message{m},
-				MatchSeq: m.Seq,
-			}, false
+// Chat status is not an end. A wait ends on the first message f keeps.
+// A named wait returns every message through the match. An unnamed wait returns only the match.
+func decideWait(msgs []store.Message, f filter) (Result, bool) {
+	for i, m := range msgs {
+		if !f.keeps(m) {
+			continue
 		}
-		return Result{}, true
-	}
-	var span []store.Message
-	for _, m := range msgs {
-		span = append(span, m)
-		if addressed(m, name) && kindListed(m.Kind, kinds, hasKinds) {
-			return Result{Outcome: OutcomeOK, Messages: span, MatchSeq: m.Seq}, false
+		span := []store.Message{m}
+		if f.hasName {
+			span = msgs[:i+1]
 		}
+		return Result{Outcome: OutcomeOK, Messages: span, MatchSeq: m.Seq}, false
 	}
 	return Result{}, true
 }
 
-// readPage collects one read result. A named read skips a message that is not addressed to name.
-// A kinds list skips a message whose kind is not listed. Skipped messages do not count toward limit.
-type readPage struct {
+// filter is the name and kinds filter that read and wait share.
+type filter struct {
 	name     string
 	hasName  bool
 	kinds    []string
 	hasKinds bool
-	limit    int
-	msgs     []store.Message
-	more     bool
+}
+
+func (f filter) validate() error {
+	if f.hasName {
+		if err := requireParticipant(f.name); err != nil {
+			return err
+		}
+	}
+	return validateKinds(f.kinds, f.hasKinds)
+}
+
+// keeps reports whether m is addressed to the name when one is set and is of a listed kind when kinds are set.
+func (f filter) keeps(m store.Message) bool {
+	if f.hasName && !addressed(m, f.name) {
+		return false
+	}
+	return !f.hasKinds || slices.Contains(f.kinds, m.Kind)
+}
+
+// readQuery is one read's filters. With hasThreads, only each root in threads and
+// every message whose re chain reaches a root is a candidate for the page.
+type readQuery struct {
+	filter
+	cursor     int64
+	limit      int
+	threads    []int64
+	hasThreads bool
+}
+
+// readPage collects one read result. It skips a message at or below the cursor and one the filter
+// does not keep, and a thread read first skips a message outside the threads.
+// Skipped messages do not count toward limit.
+type readPage struct {
+	q       readQuery
+	members map[int64]bool
+	msgs    []store.Message
+	more    bool
+}
+
+func newReadPage(q readQuery) *readPage {
+	p := &readPage{q: q, msgs: make([]store.Message, 0)}
+	if q.hasThreads {
+		p.members = make(map[int64]bool, len(q.threads))
+		for _, r := range q.threads {
+			p.members[r] = true
+		}
+	}
+	return p
 }
 
 // take adds m when it matches and the page has room, and reports whether to keep scanning.
 // The scan goes past a full page only to find one further match, which sets more and is not kept.
+// Thread membership is decided before the cursor, name, and kinds filters,
+// so a hidden message still carries membership to its replies.
 func (p *readPage) take(m store.Message) bool {
-	if p.hasName && !addressed(m, p.name) {
+	if p.members != nil {
+		if !p.members[m.Seq] && (m.Re == nil || !p.members[*m.Re]) {
+			return true
+		}
+		p.members[m.Seq] = true
+	}
+	if m.Seq <= p.q.cursor {
 		return true
 	}
-	if !kindListed(m.Kind, p.kinds, p.hasKinds) {
+	if !p.q.keeps(m) {
 		return true
 	}
-	if len(p.msgs) == p.limit {
+	if len(p.msgs) == p.q.limit {
 		p.more = true
 		return false
 	}
@@ -189,26 +234,14 @@ func (p *readPage) take(m store.Message) bool {
 	return true
 }
 
-func selectRead(msgs []store.Message, name string, hasName bool, kinds []string, hasKinds bool, limit int) ([]store.Message, bool) {
-	p := readPage{name: name, hasName: hasName, kinds: kinds, hasKinds: hasKinds, limit: limit, msgs: make([]store.Message, 0)}
+func selectRead(msgs []store.Message, q readQuery) ([]store.Message, bool) {
+	p := newReadPage(q)
 	for _, m := range msgs {
 		if !p.take(m) {
 			break
 		}
 	}
 	return p.msgs, p.more
-}
-
-func kindListed(kind string, kinds []string, hasKinds bool) bool {
-	if !hasKinds {
-		return true
-	}
-	for _, k := range kinds {
-		if k == kind {
-			return true
-		}
-	}
-	return false
 }
 
 // addressed reports whether a named waiter or a named read includes m.
@@ -220,12 +253,7 @@ func addressed(m store.Message, name string) bool {
 	if len(m.To) == 1 && m.To[0] == valueAll {
 		return true
 	}
-	for _, n := range m.To {
-		if n == name {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(m.To, name)
 }
 
 func validateSend(in SendInput, maxBody int) error {
@@ -402,6 +430,47 @@ func parseKinds(raw json.RawMessage) (kinds []string, has bool, err error) {
 	return names, true, nil
 }
 
+func validateThreads(threads []int64, has bool) error {
+	if !has {
+		return nil
+	}
+	if len(threads) == 0 {
+		return rule(ReasonThreadsEmpty)
+	}
+	for _, r := range threads {
+		if r <= 0 {
+			return rule(ReasonThreadsRange)
+		}
+	}
+	return nil
+}
+
+// parseThreads reports the thread roots. An absent field is not a filter.
+// null, a non-array, and an element that is not an integer are refused with ReasonThreadsShape.
+// A repeated root is accepted, since the read returns the union.
+func parseThreads(raw json.RawMessage) (threads []int64, has bool, err error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil, false, nil
+	}
+	items, err := rawList(trimmed, ReasonThreadsShape, ReasonThreadsShape)
+	if err != nil {
+		return nil, true, err
+	}
+	roots := make([]int64, 0, len(items))
+	for _, item := range items {
+		n, err := parseInteger(item)
+		if err != nil {
+			return nil, true, rule(ReasonThreadsShape)
+		}
+		roots = append(roots, n)
+	}
+	if err := validateThreads(roots, true); err != nil {
+		return nil, true, err
+	}
+	return roots, true, nil
+}
+
 // parseRoster reads an ordered array of {name, module, model} objects. name is a string and module and model are
 // optional strings the bus does not parse. Any other key, element, or shape is refused.
 func parseRoster(raw json.RawMessage) ([]store.RosterEntry, error) {
@@ -477,18 +546,26 @@ func parsePositive(raw json.RawMessage, reason string) (n int64, has bool, err e
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return 0, false, nil
 	}
-	if trimmed[0] == '"' { // json.Number accepts a JSON string.
-		return 0, true, rule(reason)
-	}
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	dec.UseNumber()
-	var num json.Number
-	if err := dec.Decode(&num); err != nil || dec.More() {
-		return 0, true, rule(reason)
-	}
-	i, err := num.Int64()
+	i, err := parseInteger(trimmed)
 	if err != nil || i <= 0 {
 		return 0, true, rule(reason)
 	}
 	return i, true, nil
 }
+
+// parseInteger reads one JSON integer. A string, a fraction, null, or any other value is an error.
+func parseInteger(raw json.RawMessage) (int64, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] == '"' { // json.Number accepts a JSON string.
+		return 0, errNotInteger
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	var num json.Number
+	if err := dec.Decode(&num); err != nil || dec.More() || num == "" {
+		return 0, errNotInteger
+	}
+	return num.Int64()
+}
+
+var errNotInteger = errors.New("not a JSON integer")

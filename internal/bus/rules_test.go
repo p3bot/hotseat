@@ -16,6 +16,8 @@ func msg(seq int64, from string, to []string, body string) store.Message {
 	return store.Message{Seq: seq, From: from, To: to, Body: body, TxID: body}
 }
 
+var bobFilter = filter{name: "bob", hasName: true}
+
 func TestDecideWait(t *testing.T) {
 	msgs := []store.Message{
 		msg(1, "alice", nil, "note"),
@@ -25,7 +27,7 @@ func TestDecideWait(t *testing.T) {
 		msg(5, "alice", []string{"all"}, "broadcast"),
 	}
 
-	ok, pending := decideWait(msgs, "bob", true, nil, false)
+	ok, pending := decideWait(msgs, bobFilter)
 	if pending || ok.Outcome != OutcomeOK || ok.MatchSeq != 3 || len(ok.Messages) != 3 {
 		t.Fatalf("named span: pending=%v outcome=%s match=%d len=%d", pending, ok.Outcome, ok.MatchSeq, len(ok.Messages))
 	}
@@ -33,33 +35,33 @@ func TestDecideWait(t *testing.T) {
 		t.Fatalf("span = %+v", ok.Messages)
 	}
 
-	rest, pending := decideWait(msgs[3:], "bob", true, nil, false)
+	rest, pending := decideWait(msgs[3:], bobFilter)
 	if pending || rest.MatchSeq != 5 || len(rest.Messages) != 2 {
 		t.Fatalf("later named: pending=%v match=%d len=%d", pending, rest.MatchSeq, len(rest.Messages))
 	}
 
-	one, pending := decideWait(msgs, "", false, nil, false)
+	one, pending := decideWait(msgs, filter{})
 	if pending || one.MatchSeq != 1 || len(one.Messages) != 1 {
 		t.Fatalf("unnamed: pending=%v match=%d len=%d", pending, one.MatchSeq, len(one.Messages))
 	}
 
-	none, pending := decideWait(nil, "bob", true, nil, false)
+	none, pending := decideWait(nil, bobFilter)
 	if !pending {
 		t.Fatal("open named with no match should block")
 	}
 	_ = none
 
-	staying, pending := decideWait(msgs[:2], "bob", true, nil, false)
+	staying, pending := decideWait(msgs[:2], bobFilter)
 	if !pending || staying.Outcome != "" {
 		t.Fatalf("no match stays pending: %+v pending=%v", staying, pending)
 	}
 
-	nothing, pending := decideWait(nil, "", false, nil, false)
+	nothing, pending := decideWait(nil, filter{})
 	if !pending || nothing.Outcome != "" {
 		t.Fatalf("unnamed with nothing stored stays pending: %+v", nothing)
 	}
 
-	matched, pending := decideWait(msgs[:3], "bob", true, nil, false)
+	matched, pending := decideWait(msgs[:3], bobFilter)
 	if pending || matched.Outcome != OutcomeOK || matched.MatchSeq != 3 {
 		t.Fatalf("stored match: %+v", matched)
 	}
@@ -68,7 +70,7 @@ func TestDecideWait(t *testing.T) {
 	say.Kind = "say"
 	turn := msg(2, "alice", []string{"bob"}, "phase")
 	turn.Kind = "turn"
-	filtered, pending := decideWait([]store.Message{say, turn}, "", false, []string{"turn"}, true)
+	filtered, pending := decideWait([]store.Message{say, turn}, filter{kinds: []string{"turn"}, hasKinds: true})
 	if pending || filtered.Outcome != OutcomeOK || filtered.MatchSeq != 2 || len(filtered.Messages) != 1 || filtered.Messages[0].Kind != "turn" {
 		t.Fatalf("unnamed kinds: pending=%v %+v", pending, filtered)
 	}
@@ -101,15 +103,15 @@ func TestSelectRead(t *testing.T) {
 		msg(3, "bob", []string{"bob"}, "self"),
 		msg(4, "alice", []string{"all"}, "broadcast"),
 	}
-	got, more := selectRead(msgs, "bob", true, nil, false, 10)
+	got, more := selectRead(msgs, readQuery{filter: bobFilter, limit: 10})
 	if len(got) != 2 || got[0].Seq != 2 || got[1].Seq != 4 || more {
 		t.Fatalf("named read = %+v more %v", got, more)
 	}
-	limited, more := selectRead(msgs, "", false, nil, false, 2)
+	limited, more := selectRead(msgs, readQuery{limit: 2})
 	if len(limited) != 2 || limited[0].Seq != 1 || limited[1].Seq != 2 || !more {
 		t.Fatalf("limited read = %+v more %v", limited, more)
 	}
-	full, more := selectRead(msgs, "bob", true, nil, false, 2)
+	full, more := selectRead(msgs, readQuery{filter: bobFilter, limit: 2})
 	if len(full) != 2 || more {
 		t.Fatalf("full named page at the end = %+v more %v", full, more)
 	}

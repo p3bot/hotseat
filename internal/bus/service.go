@@ -220,31 +220,36 @@ func (s *Service) Messages(ctx context.Context, limit int, beforePosition *int64
 	return Result{Outcome: OutcomeOK, Messages: msgs}, nil
 }
 
-func (s *Service) Read(ctx context.Context, chat string, cursor int64, limit int, name string, hasName bool, kinds []string, hasKinds bool) (Result, error) {
+// Read returns one page of chat messages that pass q.
+// A thread read checks every root in the read's transaction before any message reaches the page.
+func (s *Service) Read(ctx context.Context, chat string, q readQuery) (Result, error) {
 	if err := requireChat(chat); err != nil {
 		return asRefused(err)
 	}
-	if cursor < 0 {
+	if q.cursor < 0 {
 		return refused(ReasonCursorRange), nil
 	}
-	if limit < 1 {
+	if q.limit < 1 {
 		return refused(ReasonLimitRange), nil
 	}
-	if limit > MaxReadLimit {
+	if q.limit > MaxReadLimit {
 		return refused(ReasonLimitCap), nil
 	}
-	if hasName {
-		if err := requireParticipant(name); err != nil {
-			return asRefused(err)
-		}
+	if err := q.validate(); err != nil {
+		return asRefused(err)
 	}
-	if err := validateKinds(kinds, hasKinds); err != nil {
+	if err := validateThreads(q.threads, q.hasThreads); err != nil {
 		return asRefused(err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	page := readPage{name: name, hasName: hasName, kinds: kinds, hasKinds: hasKinds, limit: limit, msgs: make([]store.Message, 0)}
-	_, err := s.store.Scan(ctx, chat, cursor, page.take)
+	page := newReadPage(q)
+	var err error
+	if q.hasThreads {
+		_, err = s.store.ScanThreads(ctx, chat, q.threads, page.take)
+	} else {
+		_, err = s.store.Scan(ctx, chat, q.cursor, page.take)
+	}
 	if err != nil {
 		return s.fail(err, "read")
 	}
@@ -293,19 +298,14 @@ const (
 // Wait blocks until a match is stored, the deadline passes, or ctx ends.
 // The waiter is added before the transcript is read, under the same lock
 // as send, so a match cannot land unseen between the read and the wait.
-func (s *Service) Wait(ctx context.Context, chat string, cursor int64, name string, hasName bool, kinds []string, hasKinds bool, limit waitLimit) (Result, error) {
+func (s *Service) Wait(ctx context.Context, chat string, cursor int64, f filter, limit waitLimit) (Result, error) {
 	if err := requireChat(chat); err != nil {
 		return asRefused(err)
 	}
 	if cursor < 0 {
 		return refused(ReasonCursorRange), nil
 	}
-	if hasName {
-		if err := requireParticipant(name); err != nil {
-			return asRefused(err)
-		}
-	}
-	if err := validateKinds(kinds, hasKinds); err != nil {
+	if err := f.validate(); err != nil {
 		return asRefused(err)
 	}
 	var timer *time.Timer
@@ -332,15 +332,15 @@ func (s *Service) Wait(ctx context.Context, chat string, cursor int64, name stri
 	s.add(chat, w)
 
 	for {
-		res, pending, err := s.eval(ctx, chat, cursor, name, hasName, kinds, hasKinds)
+		res, pending, err := s.eval(ctx, chat, cursor, f)
 		if err != nil || !pending {
 			return res, err
 		}
 		s.mu.Unlock()
 		held = false
-		s.log.Debug("wait blocking", "chat", chat, "name", name)
+		s.log.Debug("wait blocking", "chat", chat, "name", f.name)
 		if s.onBlock != nil {
-			s.onBlock(chat, name)
+			s.onBlock(chat, f.name)
 		}
 		action := actWake
 		select {
@@ -361,7 +361,7 @@ func (s *Service) Wait(ctx context.Context, chat string, cursor int64, name stri
 		if action == actWake {
 			continue
 		}
-		res, pending, err = s.eval(ctx, chat, cursor, name, hasName, kinds, hasKinds)
+		res, pending, err = s.eval(ctx, chat, cursor, f)
 		if err != nil || !pending {
 			return res, err
 		}
@@ -369,25 +369,18 @@ func (s *Service) Wait(ctx context.Context, chat string, cursor int64, name stri
 	}
 }
 
-func (s *Service) eval(ctx context.Context, chat string, cursor int64, name string, hasName bool, kinds []string, hasKinds bool) (Result, bool, error) {
+func (s *Service) eval(ctx context.Context, chat string, cursor int64, f filter) (Result, bool, error) {
 	msgs := make([]store.Message, 0)
 	_, err := s.store.Scan(ctx, chat, cursor, func(m store.Message) bool {
-		if !hasName {
-			if !kindListed(m.Kind, kinds, hasKinds) {
-				return true
-			}
-			msgs = append(msgs, m)
-			return false
-		}
 		msgs = append(msgs, m)
 		// Rows after the match are not part of the span.
-		return !addressed(m, name) || !kindListed(m.Kind, kinds, hasKinds)
+		return !f.keeps(m)
 	})
 	if err != nil {
 		res, ferr := s.fail(err, "wait")
 		return res, false, ferr
 	}
-	res, pending := decideWait(msgs, name, hasName, kinds, hasKinds)
+	res, pending := decideWait(msgs, f)
 	return res, pending, nil
 }
 
@@ -405,6 +398,8 @@ func (s *Service) fail(err error, op string) (Result, error) {
 		return refused(ReasonKeyConflict), nil
 	case errors.Is(err, store.ErrReplyTarget):
 		return refused(ReasonReTarget), nil
+	case errors.Is(err, store.ErrThreadRoot):
+		return refused(ReasonThreadsRoot), nil
 	case errors.Is(err, store.ErrNotRoster):
 		return refused(ReasonNotInRoster), nil
 	case errors.Is(err, store.ErrNotMember):

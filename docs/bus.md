@@ -37,7 +37,7 @@ A loopback listener ignores credentials. Any other listener requires the token o
 | --- | --- |
 | `/create` | `{"name","task"?,"ticket"?,"seat"?,"directory"?,"prompts"?,"custom"?,"roster"?,"permission"?}` |
 | `/send` | `{"chat","from","to","body","txid","kind","re"?,"attributes"?,"holder"?}` |
-| `/read` | `{"chat","cursor","limit","name"?,"kinds"?}` |
+| `/read` | `{"chat","cursor","limit","name"?,"kinds"?,"threads"?}` |
 | `/wait` | `{"chat","cursor","name"?,"deadline"?,"kinds"?}` |
 | `/close` | `{"chat"}` |
 | `/list` | `{}` |
@@ -77,7 +77,11 @@ An ok send returns the message, including `seq` and `kind`, and `chat` with its 
 
 ### Read and wait
 
-An ok named read returns messages addressed to that name. `kinds` keeps only listed kinds. An ok unnamed read with `kinds` returns only listed kinds. The limit counts returned messages. A read `limit` is an integer from 1 to 1000: one below 1 is refused with `limit must be a positive integer`, and one above 1000 with `limit must be at most 1000`, because even a full page of 512 KiB bodies is large. An ok read returns `more`. It is `true` when, after the page is full, a further message passes the same `name` and `kinds` filter. That message is not returned. It is `false` when the read reaches the end of the chat. An ok named wait returns every message after the cursor through the first addressed message of a listed kind, and `match_seq`. Omit `kinds` and the match is address alone. Messages of other kinds, and messages addressed to other names, stay in that span. An ok unnamed wait returns only the next message, or, when `kinds` is set, the next message of a listed kind. Timeout returns no messages. Close does not end a wait.
+An ok named read returns messages addressed to that name. `kinds` keeps only listed kinds. An ok unnamed read with `kinds` returns only listed kinds. The limit counts returned messages. A read `limit` is an integer from 1 to 1000: one below 1 is refused with `limit must be a positive integer`, and one above 1000 with `limit must be at most 1000`, because even a full page of 512 KiB bodies is large. An ok read returns `more`. It is `true` when, after the page is full, a further message passes the same `name` and `kinds` filter. That message is not returned. It is `false` when the read reaches the end of the chat.
+
+`threads`, on `/read` only, is an array of root `seq`s. A read with `threads` returns each root and every message whose `re` chain reaches a root, in `seq` order. Several roots return the union of their branches as one page, each message once, and a repeated root adds nothing. The bus follows `re` and nothing else. It does not read `kind` to decide what belongs to a thread. Membership does not depend on `cursor`, `name`, or `kinds`: a reply whose parent is at or below the cursor, or is hidden by `name` or `kinds`, is still in the thread, and so are its replies. `cursor`, `limit`, `name`, and `kinds` then filter the thread as they filter any read, and they apply to the roots too, so a cursor past a root returns only that thread's later replies, and a named thread read drops the reader's own messages as every named read does. Read a thread unnamed to see your own messages and those addressed to others. `more` and paging are unchanged. Omit `threads` and the read is unchanged. A value that is not an array of integers is refused with `threads must be an array of integers`, an empty array with `threads must not be empty`, a root below 1 with `threads contains a seq that is not greater than zero`, and a root that is not a message of the chat with `threads contains a seq that is not a message of the chat`. Every root is checked before any message is returned, so that refusal does not depend on `limit`.
+
+An ok named wait returns every message after the cursor through the first addressed message of a listed kind, and `match_seq`. Omit `kinds` and the match is address alone. Messages of other kinds, and messages addressed to other names, stay in that span. An ok unnamed wait returns only the next message, or, when `kinds` is set, the next message of a listed kind. Timeout returns no messages. Close does not end a wait.
 
 ### Members and sessions
 

@@ -229,6 +229,8 @@ var (
 	ErrNotKept = errors.New("finding is not a kept finding of a grouped set")
 	// ErrFixDismissed means a fix names a finding whose settle proposal is a dismiss.
 	ErrFixDismissed = errors.New("fix belongs to a dismissed settle")
+	// ErrThreadRoot means a thread root is not the seq of a message of the chat.
+	ErrThreadRoot = errors.New("thread root is not a message of the chat")
 
 	// errNoChange tells withTx to roll the transaction back and return nil.
 	// Idempotent send and close of an already-closed chat take it
@@ -790,6 +792,21 @@ func (s *Store) Transcript(ctx context.Context, name string, after int64) (strin
 // fn returns false to stop. Messages after the stop are not read.
 // A missing chat returns ErrNotFound.
 func (s *Store) Scan(ctx context.Context, name string, after int64, fn func(Message) bool) (string, error) {
+	return s.scan(ctx, name, after, nil, fn)
+}
+
+// ScanThreads calls fn for each message from the smallest root on, oldest first,
+// as Scan does. Every root must be the seq of a message of the chat; otherwise it
+// returns ErrThreadRoot before fn sees any message. roots must not be empty.
+// A missing chat returns ErrNotFound.
+func (s *Store) ScanThreads(ctx context.Context, name string, roots []int64, fn func(Message) bool) (string, error) {
+	if len(roots) == 0 {
+		return "", errors.New("thread roots are required")
+	}
+	return s.scan(ctx, name, slices.Min(roots)-1, roots, fn)
+}
+
+func (s *Store) scan(ctx context.Context, name string, after int64, roots []int64, fn func(Message) bool) (string, error) {
 	if fn == nil {
 		return "", errors.New("scan function is required")
 	}
@@ -800,6 +817,11 @@ func (s *Store) Scan(ctx context.Context, name string, after int64, fn func(Mess
 			return err
 		}
 		status = chat.Status
+		if len(roots) > 0 {
+			if err := checkRoots(ctx, tx, name, roots); err != nil {
+				return err
+			}
+		}
 		rows, err := tx.QueryContext(ctx, `
 			SELECT `+messageColumns+`
 			FROM messages
@@ -826,6 +848,22 @@ func (s *Store) Scan(ctx context.Context, name string, after int64, fn func(Mess
 		return "", err
 	}
 	return status, nil
+}
+
+// checkRoots returns ErrThreadRoot unless every root is a seq of the chat.
+// Seqs are dense from 1 because Send assigns MAX(seq)+1 and nothing deletes a message.
+func checkRoots(ctx context.Context, tx *sql.Tx, chat string, roots []int64) error {
+	var newest int64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(seq), 0) FROM messages WHERE chat = ?`, chat).Scan(&newest); err != nil {
+		return err
+	}
+	for _, r := range roots {
+		if r < 1 || r > newest {
+			return ErrThreadRoot
+		}
+	}
+	return nil
 }
 
 func (s *Store) ensureSchema(ctx context.Context) error {

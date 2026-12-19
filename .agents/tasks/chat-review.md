@@ -47,7 +47,7 @@ The task is the chat's `task` binding. The run's prompts are in the agent logs. 
 
 1. Inventory the inputs as above. Identify the chat name, task, ticket, roster, seat, and how the run stopped: the `stop` and `outcome` lines, or the stopping `done`
 2. Read the reference text for that task and the member and chief roles
-3. Reconstruct the run as a timeline: each `turn` and its set, each launch and its exit status, each finding and its discussion, each `settled`, `fixed`, `error`, `ask`, and the `done`. Note wall-clock gaps between steps
+3. Reconstruct the run as a timeline: each `turn` and its set, each launch and its exit status, each finding and its discussion, each discussion restart (a prompt in the agent logs that says the discussion restarted), each `settled`, `fixed`, `error`, `ask`, and the `done`. Note wall-clock gaps between steps
 4. Walk the timeline against the Friction Signals below. For each candidate, find the evidence in at least one log and the cause in the reference text, the code, or the environment
 5. Identify concerns that meet the Goal bar. Apply the Articulation Test and Regret Filter before listing each one
 6. Produce the report in the Report Format and present it inline. Do not write a report file unless Save applies
@@ -77,6 +77,7 @@ Communication:
 - An `ask` that needed a blocking answer but was raised during a discussion, where the answer arrives too late
 - A `done` report whose Remediation Summary disagrees with the settles and fixes in the transcript
 - A `fixed` whose body does not say what changed, or that applied something other than the settled proposal
+- A reference to another message by `seq` alone, without its sender and subject in words
 - Speech that is `run`'s bookkeeping, or a chat a reader who was not there could not follow
 
 Tooling and environment, from `run` stderr and the agent logs:

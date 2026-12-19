@@ -30,7 +30,7 @@
 //
 //	POST /create   {"name":"job","task"?,"ticket"?,"seat"?,"directory"?,"prompts"?,"custom"?,"roster"?,"permission"?}
 //	POST /send     {"chat","from","to","body","txid","kind","re"?,"attributes"?,"holder"?}
-//	POST /read     {"chat","cursor","limit","name"?,"kinds"?}
+//	POST /read     {"chat","cursor","limit","name"?,"kinds"?,"threads"?}
 //	POST /wait     {"chat","cursor","name"?,"deadline"?,"kinds"?}
 //	POST /watch    {"cursor"?,"position"?,"chat"?,"rev"?,"limit"?,"deadline"?}
 //	POST /close    {"chat"}
@@ -85,6 +85,11 @@
 // MaxReadLimit. Wait has no limit. read returns more: true when a further
 // message after a full page passes the same name and kinds filter, which is
 // not returned, and false when the read reached the end of the chat.
+// threads, when present on read, is a non-empty array of root seqs. The read
+// returns each root and every message whose re chain reaches a root, in seq
+// order, one page for all roots. Membership follows re only and does not
+// depend on cursor, name, or kinds, which then filter the members as they
+// filter any read. A root that is not a message of the chat is refused.
 // /messages takes a positive limit with no upper bound, because the
 // MaxReadLimit cap guards read only, and returns that many newest messages
 // across every chat, highest position first. Each message includes
