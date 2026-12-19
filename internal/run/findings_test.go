@@ -23,6 +23,7 @@ import (
 
 	"github.com/p3bot/hotseat/internal/bus"
 	"github.com/p3bot/hotseat/internal/client"
+	"github.com/p3bot/hotseat/internal/transcript"
 )
 
 // Text that tells one launch kind from another in a member prompt.
@@ -147,14 +148,14 @@ func (h *harness) callIndex(name, text string) int {
 
 // launchFor is the opening line of a launch prompt about finding f, such as a promptDiscussion launch.
 func launchFor(launch string, f client.Message) string {
-	return launch + " for " + mention(f) + ".\n"
+	return launch + " for " + transcript.Mention(f) + ".\n"
 }
 
 // aggregateList is the list of a set's findings an aggregate prompt gives.
 func aggregateList(findings ...client.Message) string {
 	out := "The set's findings:\n"
 	for _, f := range findings {
-		out += "- " + mention(f) + "\n"
+		out += "- " + transcript.Mention(f) + "\n"
 	}
 	return out
 }
@@ -458,7 +459,7 @@ func TestDeadlockHaltsReportsAndExitsUnresolved(t *testing.T) {
 	// An unresolved stop is not an error stop.
 	h.wantNoStopError(name)
 	report := h.launchesWith("a3", promptReport)
-	if len(report) != 1 || !strings.Contains(report[0].Stdin, "A deadlock on "+mention(f)+" stopped the run.\n") || !strings.Contains(report[0].Stdin, "disagree: a1\n") {
+	if len(report) != 1 || !strings.Contains(report[0].Stdin, "A deadlock on "+transcript.Mention(f)+" stopped the run.\n") || !strings.Contains(report[0].Stdin, "disagree: a1\n") {
 		t.Fatalf("report %+v", report)
 	}
 	if len(h.launchesWith("a1", promptFix)) != 0 || len(h.launchesWith("a3", promptFollow)) != 0 {
@@ -919,7 +920,7 @@ func TestStallAndReportPromptsListEveryAskOfTheDiscussion(t *testing.T) {
 	}
 	msgs := h.messages(name)
 	f, a := first(msgs, "bravo", kindFinding), first(msgs, "alpha", kindAsk)
-	ask := "- " + mention(a) + "\n"
+	ask := "- " + transcript.Mention(a) + "\n"
 	// The stall and report reads take each ask as a root, because an ask's re may lie outside the thread.
 	stalls := h.launchesWith("alpha", promptStall)
 	if len(stalls) != 2 || strings.Contains(stalls[0].Stdin, "ask") || !strings.Contains(stalls[1].Stdin, ask) ||
@@ -1485,7 +1486,7 @@ func TestContinueAfterAHaltRecordReportsAgainAndNothingElse(t *testing.T) {
 		t.Fatalf("calls %+v", h.calls())
 	}
 	report := h.launchesWith("alpha", promptReport)[0].Stdin
-	if !strings.Contains(report, "The discussion before the run was continued is in the thread.") || !strings.Contains(report, "- "+mention(ask)+"\n") ||
+	if !strings.Contains(report, "The discussion before the run was continued is in the thread.") || !strings.Contains(report, "- "+transcript.Mention(ask)+"\n") ||
 		!strings.Contains(report, threadRead("kept", f, ask)) {
 		t.Fatalf("report prompt\n%s", report)
 	}
@@ -1839,7 +1840,7 @@ func TestSeatAggregateDropsADuplicateFindingBeforeDiscussion(t *testing.T) {
 	}
 	// A dropped duplicate is named in its kept finding's discussion and read as a root of its thread.
 	for _, c := range h.launchesWith("alpha", promptDiscussion) {
-		if !strings.Contains(c.Stdin, "as the same issue. A proposal covers every location they name:\n- "+mention(dup)+"\n") || !strings.Contains(c.Stdin, threadRead(name, kept, dup)) {
+		if !strings.Contains(c.Stdin, "as the same issue. A proposal covers every location they name:\n- "+transcript.Mention(dup)+"\n") || !strings.Contains(c.Stdin, threadRead(name, kept, dup)) {
 			t.Fatalf("discussion prompt %q", c.Stdin)
 		}
 	}

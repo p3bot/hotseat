@@ -296,7 +296,7 @@ func (s Server) run(ctx context.Context, st *stream, res client.Result, out even
 	}
 }
 
-// apply sends the messages of one ok watch, then the list when rev changed.
+// apply sends the messages of one ok watch, each re resolved, then the list when rev changed.
 func (s Server) apply(ctx context.Context, st *stream, res client.Result, out eventWriter) error {
 	if res.Rev == nil {
 		return &streamFailure{call: "watch", outcome: res.Outcome, reason: "result has no rev"}
@@ -311,8 +311,14 @@ func (s Server) apply(ctx context.Context, st *stream, res client.Result, out ev
 		}
 		return errReset
 	}
-	for _, m := range msgs {
-		frag, err := renderBlock("messageItem", newMessageItem(m.Chat, m))
+	items := make([]messageItem, len(msgs))
+	for i, m := range msgs {
+		items[i] = newMessageItem(m.Chat, m)
+	}
+	s.resolveTargets(ctx, items)
+	for _, item := range items {
+		m := item.Message
+		frag, err := renderBlock("messageItem", item)
 		if err != nil {
 			return err
 		}
@@ -389,8 +395,7 @@ func renderBlock(name string, data any) (string, error) {
 // refuseStream answers a stream that can never succeed. EventSource does not
 // reconnect after a status other than 200.
 func refuseStream(w http.ResponseWriter, reason string) {
-	w.Header().Set("Cache-Control", "no-store")
-	http.Error(w, reason, http.StatusBadRequest)
+	plainError(w, http.StatusBadRequest, reason)
 }
 
 func setStreamHeaders(w http.ResponseWriter) {

@@ -30,16 +30,32 @@ func historyFixture(name, next string, seqs ...int64) page {
 	return p
 }
 
-func TestMessageFootLinksReToTheGroupThatHoldsIt(t *testing.T) {
-	const link = `<a class="re" href="/chats/beta?before=4#msg-beta-3">re 3</a>`
+func TestMessageFootNamesTheReTargetAndLinksItsThread(t *testing.T) {
+	target := func(body string) *client.Message {
+		return &client.Message{Seq: 3, From: "grok", Kind: "propose", Body: body}
+	}
+	resolved := func(chat, body string) messageItem {
+		item := replyItem(chat, 9, 3)
+		item.Target = target(body)
+		return item
+	}
+	const seqN = `<span class="seq-n">9</span>`
 	cases := []struct {
 		name string
 		item messageItem
 		want string
 	}{
-		{"reply", replyItem("beta", 9, 3), `<span class="seq-n">9</span>` + link + `</span><span class="kind"`},
-		{"chat without a link", replyItem("..", 9, 3), `<span class="seq-n">9</span><span class="re">re 3</span></span>`},
-		{"no reply", fixtureItem("beta", 9), `<span class="seq-n">9</span></span><span class="kind"`},
+		{"resolved", resolved("beta", "# Keep the command\nand more"),
+			seqN + `<a class="re thread-link" href="/chats/beta/threads/3">re grok&#39;s propose: Keep the command</a></span><span class="kind"`},
+		{"target without text", resolved("beta", "\n "),
+			seqN + `<a class="re thread-link" href="/chats/beta/threads/3">re grok&#39;s propose</a></span>`},
+		{"title stays text", resolved("beta", "<b>x</b> **y**"),
+			seqN + `<a class="re thread-link" href="/chats/beta/threads/3">re grok&#39;s propose: &lt;b&gt;x&lt;/b&gt; **y**</a></span>`},
+		{"unresolved falls back to the seq", replyItem("beta", 9, 3),
+			seqN + `<a class="re thread-link" href="/chats/beta/threads/3">re 3</a></span><span class="kind"`},
+		{"chat without a link keeps the words as text", resolved("..", "Keep the command"),
+			seqN + `<span class="re">re grok&#39;s propose: Keep the command</span></span>`},
+		{"no reply", fixtureItem("beta", 9), seqN + `</span><span class="kind"`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -60,8 +76,11 @@ func TestMessageFootLinksReToTheGroupThatHoldsIt(t *testing.T) {
 				if !strings.Contains(html, tc.want) {
 					t.Fatalf("%s foot lacks %s\n%s", where, tc.want, html)
 				}
-				if strings.Contains(tc.want, `class="re"`) != strings.Contains(html, `class="re"`) {
+				if strings.Contains(tc.want, `class="re`) != strings.Contains(html, `class="re`) {
 					t.Fatalf("%s re shown wrongly\n%s", where, html)
+				}
+				if strings.Contains(html, "?before=") {
+					t.Fatalf("%s links a history group\n%s", where, html)
 				}
 			}
 		})
@@ -76,27 +95,15 @@ func TestTranscriptServedWithBeforeIsAHistoryViewLinkingTheNewestGroup(t *testin
 	for i := range groupLimit + 5 {
 		sendSeq(t, addr, "", "a", "later"+strconv.FormatInt(i, 10))
 	}
-	re := first
-	res := busCall(t, addr, "", "send", client.SendRequest{
-		Chat: "a", From: "bob", To: []string{"alice"}, Body: "reply", TxID: "reply", Kind: "say", Re: &re,
-	})
-	if res.Outcome != bus.OutcomeOK {
-		t.Fatalf("reply %+v", res)
-	}
-	href := "/chats/a?before=" + strconv.FormatInt(first+1, 10) + "#msg-a-" + strconv.FormatInt(first, 10)
 
 	for _, path := range []string{"/", "/chats/a"} {
 		status, body, _ := doPage(t, mustGet(t, page.URL+path))
-		if status != http.StatusOK || !strings.Contains(body, `<a class="re" href="`+strings.ReplaceAll(href, "&", "&amp;")+`">`) {
-			t.Fatalf("%s lacks the re link %s\n%s", path, href, body)
-		}
-		if strings.Contains(body, " data-history>") || strings.Contains(body, `id="newest"`) {
-			t.Fatalf("%s is a history view\n%s", path, body)
+		if status != http.StatusOK || strings.Contains(body, " data-history>") || strings.Contains(body, `id="newest"`) {
+			t.Fatalf("%s is a history view or failed: %d\n%s", path, status, body)
 		}
 	}
 
-	target, _, _ := strings.Cut(href, "#")
-	status, body, _ := doPage(t, mustGet(t, page.URL+target))
+	status, body, _ := doPage(t, mustGet(t, page.URL+"/chats/a?before="+strconv.FormatInt(first+1, 10)))
 	if status != http.StatusOK {
 		t.Fatalf("history %d\n%s", status, body)
 	}
@@ -110,7 +117,7 @@ func TestTranscriptServedWithBeforeIsAHistoryViewLinkingTheNewestGroup(t *testin
 	list := body[at:]
 	top := `<li class="message" id="msg-a-` + strconv.FormatInt(first, 10) + `"`
 	if !strings.HasPrefix(strings.TrimPrefix(list, "<ol id=\"transcript\">\n"), top) {
-		t.Fatalf("referenced message is not the top of the group\n%s", list)
+		t.Fatalf("the message below before is not the top of the group\n%s", list)
 	}
 }
 

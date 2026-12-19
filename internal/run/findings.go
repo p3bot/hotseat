@@ -17,6 +17,7 @@ import (
 
 	"github.com/p3bot/hotseat/internal/bus"
 	"github.com/p3bot/hotseat/internal/client"
+	"github.com/p3bot/hotseat/internal/transcript"
 )
 
 // ErrUnresolved is returned when the stopping done left a finding unsettled or a settled change unfixed.
@@ -183,35 +184,6 @@ func announcement(s client.Settle, finding, proposer string) string {
 	}
 	subject := findingSubject(client.Message{Seq: s.Finding, Body: finding})
 	return fmt.Sprintf("Settled %s as proposed by %s (%s): %s.", subject, proposer, s.ProposalKind, outcome)
-}
-
-// maxTitle bounds a title in characters, because a body may be one line as long as the bus allows.
-const maxTitle = 120
-
-// titleOf is the first line of a body that has text, without its heading marks and cut to maxTitle.
-// It is empty when no line has text.
-func titleOf(body string) string {
-	for line := range strings.Lines(body) {
-		title := headingText(strings.TrimSpace(line))
-		if title == "" {
-			continue
-		}
-		if r := []rune(title); len(r) > maxTitle {
-			return strings.TrimSpace(string(r[:maxTitle])) + "…"
-		}
-		return title
-	}
-	return ""
-}
-
-// headingText is line without its Markdown heading marks: one to six # before a space, a tab, or the end of the line.
-// Any other leading # is text.
-func headingText(line string) string {
-	rest := strings.TrimLeft(line, "#")
-	if len(line)-len(rest) > 6 || rest != "" && rest[0] != ' ' && rest[0] != '\t' {
-		return line
-	}
-	return strings.TrimSpace(rest)
 }
 
 // announceSettles sends the announcement of every settle record again, before a continuation resumes any work
@@ -695,7 +667,7 @@ func restartNotice(f client.Message) string {
 
 // findingSubject names a finding by its title and seq, or by its seq alone when its body has no text.
 func findingSubject(f client.Message) string {
-	if title := titleOf(f.Body); title != "" {
+	if title := transcript.Title(f.Body); title != "" {
 		return fmt.Sprintf("\"%s\" (finding %d)", title, f.Seq)
 	}
 	return fmt.Sprintf("finding %d", f.Seq)
@@ -1056,26 +1028,18 @@ func nameList(names []string) string {
 	return strings.Join(names, " ")
 }
 
-// mention names m in prose: its sender, its kind, and its title, then its seq in brackets.
-func mention(m client.Message) string {
-	if title := titleOf(m.Body); title != "" {
-		return fmt.Sprintf("%s's %s \"%s\" (seq %d)", m.From, m.Kind, title, m.Seq)
-	}
-	return fmt.Sprintf("%s's %s (seq %d)", m.From, m.Kind, m.Seq)
-}
-
 // titled names m by its title then its seq in brackets, or by its kind when its body has no text.
 func titled(m client.Message) string {
-	if title := titleOf(m.Body); title != "" {
+	if title := transcript.Title(m.Body); title != "" {
 		return fmt.Sprintf("\"%s\" (seq %d)", title, m.Seq)
 	}
 	return fmt.Sprintf("%s (seq %d)", m.Kind, m.Seq)
 }
 
-// mention names the message at seq as mention does, or by its seq alone when the ledger does not hold it.
+// mention names the message at seq as transcript.Mention does, or by its seq alone when the ledger does not hold it.
 func (l ledger) mention(seq int64) string {
 	if m, ok := l.bySeq[seq]; ok {
-		return mention(m)
+		return transcript.Mention(m)
 	}
 	return fmt.Sprintf("message (seq %d)", seq)
 }
@@ -1189,10 +1153,10 @@ func restartNote(b *strings.Builder, d *discussion) {
 func (e *engine) aggregatePrompt(name string, turn client.Message, findings []client.Message) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are %s in chat %s.\n", name, e.name)
-	fmt.Fprintf(&b, "This is an aggregate launch for the set opened by %s. You are the acting seat. Discussion has not started.\n", mention(turn))
+	fmt.Fprintf(&b, "This is an aggregate launch for the set opened by %s. You are the acting seat. Discussion has not started.\n", transcript.Mention(turn))
 	items := make([]string, len(findings))
 	for i, f := range findings {
-		items[i] = mention(f)
+		items[i] = transcript.Mention(f)
 	}
 	listNote(&b, "The set's findings", items)
 	e.threadRead(&b, "the set", []int64{turn.Seq})

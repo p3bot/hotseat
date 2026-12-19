@@ -60,7 +60,7 @@ type Server struct {
 	ListenHost string
 }
 
-// Handler serves the messages page, the chat list, a transcript,
+// Handler serves the messages page, the chat list, a transcript, a thread,
 // send, the GET /events stream, and the icon at GET /favicon.svg.
 // It calls only list, messages, read, send, and watch.
 // A request whose host is not ListenHost is refused before any of those calls.
@@ -75,6 +75,7 @@ func (s Server) handler(stop context.Context) http.Handler {
 	mux.HandleFunc("GET "+routeMessages+"{$}", s.handleMessages)
 	mux.HandleFunc("GET "+routeChats, s.handleList)
 	mux.HandleFunc("GET "+routeChats+"/{name}", s.handleChat)
+	mux.HandleFunc("GET "+routeChats+"/{name}/threads/{seq}", s.handleThread)
 	mux.HandleFunc("POST "+routeChats+"/{name}/messages", s.handleSend)
 	mux.HandleFunc("GET "+routeIcon, s.handleIcon)
 	mux.HandleFunc("GET "+routeEvents, func(w http.ResponseWriter, r *http.Request) {
@@ -350,6 +351,12 @@ func (s Server) refuseBound(w http.ResponseWriter, p page, reason string) {
 	s.render(w, p)
 }
 
+// plainError answers a request that did not succeed with its reason as plain text. The reason may name chat content.
+func plainError(w http.ResponseWriter, code int, reason string) {
+	w.Header().Set("Cache-Control", "no-store")
+	http.Error(w, reason, code)
+}
+
 // renderSend opens Send when the attempt did not store.
 func renderSend(s Server, w http.ResponseWriter, p page) {
 	if p.Send == nil || p.Send.Outcome != bus.OutcomeOK {
@@ -414,7 +421,7 @@ func (s Server) fillStatus(ctx context.Context, p *page) error {
 	return nil
 }
 
-// fillMessages shows one group across every chat, newest message first.
+// fillMessages shows one group across every chat, newest message first, with each re resolved.
 // A full group may have older messages below it, so it links the next group.
 func (s Server) fillMessages(ctx context.Context, p *page, beforePosition int64, newest bool) error {
 	req := client.MessagesRequest{Limit: groupLimit}
@@ -436,6 +443,7 @@ func (s Server) fillMessages(ctx context.Context, p *page, beforePosition int64,
 	for _, m := range msgs {
 		view.Messages = append(view.Messages, newMessageItem(m.Chat, m))
 	}
+	s.resolveTargets(ctx, view.Messages)
 	if int64(len(msgs)) == groupLimit {
 		view.Full = true
 		view.NextPage = olderHref(routeMessages, paramBeforePosition, msgs[len(msgs)-1].Position)
@@ -443,13 +451,14 @@ func (s Server) fillMessages(ctx context.Context, p *page, beforePosition int64,
 	return nil
 }
 
-// fillRecent shows one group, newest message first.
+// fillRecent shows one group, newest message first, with each re resolved.
 // The bus read walks oldest first, so this keeps a window of groupLimit.
 func (s Server) fillRecent(ctx context.Context, p *page, before int64, newest bool) error {
 	view, err := s.recent(ctx, p.Name, before, newest)
 	if err != nil {
 		return err
 	}
+	s.resolveTargets(ctx, view.Messages)
 	p.Group = view
 	return nil
 }

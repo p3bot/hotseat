@@ -118,8 +118,8 @@ func chips(items ...string) string {
 
 func TestAttributesShowOnceInTheHeaderAndOnlyAnAggregatesSeqGroupsAreIssues(t *testing.T) {
 	group := func(value string) client.Attribute { return client.Attribute{Key: "group", Value: value} }
-	seq := func(n string, before string) string {
-		return `<a href="/chats/beta?before=` + before + `#msg-beta-` + n + `">` + n + `</a>`
+	seq := func(n string) string {
+		return `<a class="thread-link" href="/chats/beta/threads/` + n + `">` + n + `</a>`
 	}
 	issues := func(items ...string) string {
 		return `<div class="issues"><span class="issues-label">Issues</span> <ul><li>` + strings.Join(items, "</li><li>") + "</li></ul></div>"
@@ -139,15 +139,15 @@ func TestAttributesShowOnceInTheHeaderAndOnlyAnAggregatesSeqGroupsAreIssues(t *t
 		{"value is text", attributeItem("beta", "say", client.Attribute{Key: "note", Value: "<b>x</b> **y**"}),
 			chips(chip("note", "&lt;b&gt;x&lt;/b&gt; **y**"))},
 		{"aggregate groups in the order sent", attributeItem("beta", "aggregate", group("6 8 3"), group("5")),
-			issues(seq("6", "7")+` <span class="dropped">drops `+seq("8", "9")+" "+seq("3", "4")+"</span>", seq("5", "6"))},
+			issues(seq("6")+` <span class="dropped">drops `+seq("8")+" "+seq("3")+"</span>", seq("5"))},
 		{"malformed group beside a listed one", attributeItem("beta", "aggregate", group("6 3"), group("6 and 3")),
-			chips(chip("group", "6 and 3")) + "\n" + issues(seq("6", "7")+` <span class="dropped">drops `+seq("3", "4")+"</span>")},
+			chips(chip("group", "6 and 3")) + "\n" + issues(seq("6")+` <span class="dropped">drops `+seq("3")+"</span>")},
 		{"groups that are not positive integers", attributeItem("beta", "aggregate", group("0"), group("-1 2"), group("6,3")),
 			chips(chip("group", "0"), chip("group", "-1 2"), chip("group", "6,3"))},
 		{"other key on an aggregate", attributeItem("beta", "aggregate", client.Attribute{Key: "note", Value: "6 3"}), chips(chip("note", "6 3"))},
 		{"group on another kind", attributeItem("beta", "say", group("6 3")), chips(chip("group", "6 3"))},
-		{"largest seq has no link", attributeItem("beta", "aggregate", group("9223372036854775807 3")),
-			issues(`9223372036854775807 <span class="dropped">drops ` + seq("3", "4") + "</span>")},
+		{"largest seq links its thread", attributeItem("beta", "aggregate", group("9223372036854775807 3")),
+			issues(seq("9223372036854775807") + ` <span class="dropped">drops ` + seq("3") + "</span>")},
 		{"aggregate in a chat without a link", attributeItem("..", "aggregate", group("6 3")),
 			issues(`6 <span class="dropped">drops 3</span>`)},
 	} {

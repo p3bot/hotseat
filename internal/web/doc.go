@@ -26,8 +26,8 @@
 // reaches the bus.
 // A message header shows each attribute once, as a chip of its key and value.
 // On an aggregate, a group whose value is a list of seqs is instead an entry
-// in a list of issues, the kept seq and then the dropped ones, linked as re
-// is. Any other group stays a chip. Keys and values are shown as text.
+// in a list of issues, the kept seq and then the dropped ones, each linked to
+// its thread as re is. Any other group stays a chip. Keys and values are shown as text.
 // A stored send redirects to the chat. A refused send leaves the form open
 // with the posted values. The page script fills an empty transaction id
 // when Send is submitted. The server forwards the posted id and does not
@@ -39,13 +39,28 @@
 // pages by position, the bus's commit order across chats, which is never
 // shown. Its older groups are /?before_position=<position>, and a
 // transcript's are /chats/{name}?before=<seq>. Either view asked with the
-// other's parameter is answered 400. A message with re shows it in the
-// message foot as a link to /chats/{name}?before=<re+1>#msg-<name>-<re>, so
-// the referenced message is the top of that group, including one older than
-// the newest 50. A chat
-// named "." or ".." shows re as text. Send does not take re. A transcript
-// served with before is a history view. Its top links to the newest group,
-// which is the live view.
+// other's parameter is answered 400. A message with re names the target in
+// its foot by sender, kind, and title, by the title rule of package
+// transcript, and links the target's thread. A transcript or history view
+// takes the target from the messages it shows, and every other target is read
+// from the bus by a thread read in its chat rooted at that chat's targets, with
+// a further read only when a page fills before it reaches them all. A target
+// the page cannot read shows as re and its seq. A chat named "." or ".." shows the words as text. Send does not
+// take re. A transcript served with before is a history view. Its top links
+// to the newest group, which is the live view.
+// GET /chats/{name}/threads/{seq} serves the thread rooted at seq, in seq
+// order from one thread read, naming its chat, under a breadcrumb of its
+// ancestors along re.
+// A finding's thread lists each aggregate that replies to its turn and names
+// it in a group: drops the others, drops this for the kept one, or keeps this
+// alone. The page judges none of them. The page works without the script. A
+// bad seq and a chat the bus refuses are answered 400, a seq that names no
+// message 404, and a bus the page cannot reach 502, each as plain text with
+// its reason. With the script, a plain click on any thread link opens that
+// thread in one dialog, and a step inside it replaces its content. The dialog
+// is a snapshot. A failed fetch shows its response text, or a fixed message,
+// as an error line. Escape and the close control close it, and focus returns
+// to the link that opened it.
 // GET /events is a Server-Sent Events stream for one view: Messages with no
 // view parameter, a transcript with chat=<name>, Chats
 // with view=list, and a history view with chat=<name>&view=history.

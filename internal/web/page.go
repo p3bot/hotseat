@@ -9,7 +9,6 @@ package web
 import (
 	"html/template"
 	"io"
-	"math"
 	"net/http"
 	"strconv"
 	"time"
@@ -22,6 +21,7 @@ const (
 	kindMessages = "messages"
 	kindList     = "list"
 	kindChat     = "chat"
+	kindThread   = "thread"
 )
 
 type page struct {
@@ -43,6 +43,7 @@ type page struct {
 	History     bool
 	NewestHref  string
 	Group       *messageGroup
+	Thread      *threadView
 	From        string
 	ToText      string
 	MessageKind string
@@ -65,10 +66,12 @@ type chatRow struct {
 
 // messageItem is one rendered message with the chat it belongs to.
 // Href is the chat link. It is empty for a name that has none.
+// Target is the message re names, nil when there is no re or the page could not read it.
 type messageItem struct {
 	Chat    string
 	Href    string
 	Message client.Message
+	Target  *client.Message
 }
 
 // Anchor is the element id of this message.
@@ -76,28 +79,38 @@ func (m messageItem) Anchor() string {
 	return messageAnchor(m.Chat, m.Message.Seq)
 }
 
-// ReHref links the message re names: its chat's history group with
-// that message at the top. It is empty when there is no re or no chat link.
+// ReHref links the thread of the message re names. It is empty when there is no re or no chat link.
 func (m messageItem) ReHref() string {
 	if m.Message.Re == nil {
 		return ""
 	}
-	return m.seqHref(*m.Message.Re)
+	return m.threadHref(*m.Message.Re)
 }
 
-// seqHref links the message seq of this chat: the history group with that
-// message at the top. It is empty when the chat has no link, and for the
-// largest int64, which has no next seq to page before.
-func (m messageItem) seqHref(seq int64) string {
-	if m.Href == "" || seq == math.MaxInt64 {
+// ReLabel is the foot's words for re: the target's sender, kind, and title, or its seq when the target is unread.
+func (m messageItem) ReLabel() string {
+	switch {
+	case m.Message.Re == nil:
+		return ""
+	case m.Target == nil:
+		return "re " + strconv.FormatInt(*m.Message.Re, 10)
+	default:
+		return "re " + messageWords(*m.Target)
+	}
+}
+
+// threadHref links the thread of the message seq of this chat. It is empty when the chat has no link.
+func (m messageItem) threadHref(seq int64) string {
+	if m.Href == "" {
 		return ""
 	}
-	return olderHref(m.Href, paramBefore, seq+1) + "#" + messageAnchor(m.Chat, seq)
+	return threadPath(m.Chat, seq)
 }
 
-// The one kind and key the page reads. Every other attribute is a chip.
+// The kinds and the key the page reads. An aggregate's group lists findings, and a finding's thread shows those groups.
 const (
 	messageKindAggregate = "aggregate"
+	messageKindFinding   = "finding"
 	attrGroup            = "group"
 )
 
@@ -129,7 +142,7 @@ func (m messageItem) Attributes() attributeView {
 			if seqs, ok := client.ParseSeqs(a.Value); ok {
 				links := make([]seqLink, len(seqs))
 				for i, seq := range seqs {
-					links[i] = seqLink{Seq: seq, Href: m.seqHref(seq)}
+					links[i] = seqLink{Seq: seq, Href: m.threadHref(seq)}
 				}
 				v.Issues = append(v.Issues, issue{Kept: links[0], Dropped: links[1:]})
 				continue
@@ -302,7 +315,22 @@ dialog { border: 1px solid var(--line); border-radius: 8px; background: var(--bg
 dialog input, dialog textarea, dialog button { background: var(--ticket); }
 dialog::backdrop { background: rgb(28 25 23 / 0.45); }
 #transcript { list-style: none; margin: 0; padding: 0; }
-#transcript .where { display: none; }
+#transcript .where, .thread .where { display: none; }
+#thread-dialog { width: min(52rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); }
+#thread-dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
+#thread-body { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.thread-dialog-head { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: 0 0 0.75rem; }
+.thread-dialog-head h2 { margin: 0; font-size: 1.15rem; }
+#thread-close { padding: 0.3rem; line-height: 0; }
+#thread-close svg { width: 1rem; height: 1rem; display: block; }
+.thread-chat { margin: 0 0 1.25rem; color: var(--muted); }
+.crumbs ol { list-style: none; display: flex; flex-wrap: wrap; gap: 0.2rem 0.5rem; margin: 0 0 1rem; padding: 0; font-size: 0.875rem; color: var(--muted); }
+.crumbs li { min-width: 0; overflow-wrap: anywhere; }
+.crumbs li + li::before { content: "\203A"; margin-right: 0.5rem; }
+.crumbs [aria-current] { color: var(--fg); font-weight: 650; }
+.groupings { margin: 0 0 1rem; padding-left: 1.1rem; font-size: 0.875rem; overflow-wrap: anywhere; }
+.thread-messages { list-style: none; margin: 0; padding: 0; }
+.thread-error { color: var(--issues); background: var(--banner); padding: 0.35rem 0.55rem; border-radius: 4px; }
 .message { background: var(--ticket); border: 1px solid var(--line); border-radius: 6px; padding: 0.3rem 0.75rem; margin: 0 0 1.2rem; box-shadow: 0 1px 2px rgb(28 25 23 / 0.08), 0 4px 12px rgb(28 25 23 / 0.12); }
 #more { height: 1px; }
 #group-error, #list-error, #send-reason { color: var(--issues); }
@@ -462,7 +490,14 @@ pre.body.source { white-space: pre-wrap; overflow-wrap: anywhere; margin: 1rem 0
 <p class="hint">An empty id is filled here when you send. The server does not invent one. A stored send clears this field.</p>
 </dialog>
 </form>
+{{else if eq .Kind "thread"}}
+<h1>Thread</h1>
+{{template "thread" .Thread}}
 {{end}}
+<dialog id="thread-dialog" aria-labelledby="thread-dialog-title">
+<div class="thread-dialog-head"><h2 id="thread-dialog-title">Thread</h2><button type="button" id="thread-close" aria-label="Close thread" title="Close thread"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+<div id="thread-body"></div>
+</dialog>
 </main>
 {{if eq .Kind "chat"}}{{template "chatMeta" .}}{{else}}<aside id="side" aria-hidden="true"></aside>{{end}}
 {{template "chatIndex" .}}
@@ -617,10 +652,75 @@ pre.body.source { white-space: pre-wrap; overflow-wrap: anywhere; margin: 1rem 0
     }, fail);
   }
   function onMessageClick(event) {
+    var link = ancestor(event.target, "thread-link");
+    if (link && plainClick(event) && threadDialog) {
+      event.preventDefault();
+      showThread(link.getAttribute("href"), link);
+      return;
+    }
     var copy = ancestor(event.target, "copy");
     if (copy) { copyMarkdown(copy); return; }
     var markdown = ancestor(event.target, "markdown");
     if (markdown) toggleMarkdown(markdown);
+  }
+
+  // A modified click keeps the browser's own handling, such as a new tab.
+  function plainClick(event) {
+    return !event.button && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
+  }
+  var threadDialog = document.getElementById("thread-dialog");
+  var threadBody = document.getElementById("thread-body");
+  var threadClose = document.getElementById("thread-close");
+  var threadFailed = "the thread did not load";
+  var threadOpener = null;
+  // Each load has a number, so a slow answer cannot replace the thread a later step asked for.
+  var threadLoad = 0;
+  if (threadDialog && typeof threadDialog.showModal !== "function") threadDialog = null;
+  function threadLine(className, text) {
+    while (threadBody.firstChild) threadBody.removeChild(threadBody.firstChild);
+    var line = document.createElement("p");
+    line.className = className;
+    line.textContent = text;
+    threadBody.appendChild(line);
+  }
+  function fillThread(section) {
+    while (threadBody.firstChild) threadBody.removeChild(threadBody.firstChild);
+    var parts = section.children;
+    for (var i = 0; i < parts.length; i++) threadBody.appendChild(document.importNode(parts[i], true));
+    // The transcript under the dialog holds the same messages, and an id names one element.
+    var items = threadBody.querySelectorAll("li.message");
+    for (var j = 0; j < items.length; j++) items[j].removeAttribute("id");
+    threadBody.scrollTop = 0;
+  }
+  // The dialog is a snapshot: one fetch per step, and the stream does not touch it.
+  function showThread(url, link) {
+    var n = ++threadLoad;
+    if (!threadDialog.open) {
+      threadOpener = link;
+      threadDialog.showModal();
+    }
+    threadLine("hint", "Loading thread.");
+    function current() { return n === threadLoad && threadDialog.open; }
+    fetch(url).then(function (res) {
+      return res.text().then(function (text) { return { ok: res.ok, text: text }; });
+    }).then(function (got) {
+      if (!current()) return;
+      var section = got.ok ? parseHTML(got.text).getElementById("thread") : null;
+      if (section) { fillThread(section); return; }
+      threadLine("thread-error", got.ok ? threadFailed : trim(got.text) || threadFailed);
+    }).catch(function () {
+      if (current()) threadLine("thread-error", threadFailed);
+    });
+  }
+  if (threadDialog) {
+    if (threadClose) threadClose.addEventListener("click", function () { threadDialog.close(); });
+    // Escape closes a modal dialog natively, and every close returns focus here.
+    threadDialog.addEventListener("close", function () {
+      threadLoad++;
+      var opener = threadOpener;
+      threadOpener = null;
+      if (opener && typeof opener.focus === "function") opener.focus();
+    });
   }
 
   var view = pageView(location.pathname);
@@ -995,7 +1095,16 @@ pre.body.source { white-space: pre-wrap; overflow-wrap: anywhere; margin: 1rem 0
 {{define "messageAttributes"}}{{if .Chips}}
 <ul class="attrs" aria-label="Attributes">{{range .Chips}}<li class="attr"><span class="attr-key">{{.Key}}</span> <span class="attr-value">{{.Value}}</span></li>{{end}}</ul>{{end}}{{if .Issues}}
 <div class="issues"><span class="issues-label">Issues</span> <ul>{{range .Issues}}<li>{{template "seqLink" .Kept}}{{if .Dropped}} <span class="dropped">drops{{range .Dropped}} {{template "seqLink" .}}{{end}}</span>{{end}}</li>{{end}}</ul></div>{{end}}{{end}}
-{{define "seqLink"}}{{if .Href}}<a href="{{.Href}}">{{.Seq}}</a>{{else}}{{.Seq}}{{end}}{{end}}
+{{define "seqLink"}}{{if .Href}}<a class="thread-link" href="{{.Href}}">{{.Seq}}</a>{{else}}{{.Seq}}{{end}}{{end}}
+{{define "threadLink"}}{{if .Href}}<a class="thread-link" href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}
+{{define "thread"}}<section id="thread" class="thread">
+<p class="thread-chat">In {{with .ChatHref}}<a href="{{.}}">{{$.Chat}}</a>{{else}}{{.Chat}}{{end}}</p>
+<nav class="crumbs" aria-label="Thread path"><ol>{{range .Ancestors}}<li>{{template "threadLink" .}}</li>{{end}}<li aria-current="page">{{.Words}}</li></ol></nav>
+{{if .Groupings}}<ul class="groupings" aria-label="Aggregates">{{range .Groupings}}<li>{{template "threadLink" .By}} {{if .Kept}}{{if .Others}}drops {{range $i, $o := .Others}}{{if $i}}, {{end}}{{template "threadLink" $o}}{{end}}{{else}}keeps this alone{{end}}{{else}}drops this for {{range .Others}}{{template "threadLink" .}}{{end}}{{end}}</li>{{end}}</ul>
+{{end}}<ol class="thread-messages">
+{{range .Messages}}{{template "messageItem" .}}{{end}}</ol>
+{{if .More}}<p class="hint thread-more">This thread has more messages than one read returns. The first ones are shown.</p>
+{{end}}</section>{{end}}
 {{define "messageBody"}}<div class="body rendered">{{renderBody .Body}}</div><pre class="body source" hidden>{{.Body}}</pre>{{end}}
-{{define "messageFoot"}}<p class="foot"><span class="foot-start"><span class="seq-n">{{.Message.Seq}}</span>{{with .ReHref}}<a class="re" href="{{.}}">re {{$.Message.Re}}</a>{{else}}{{if .Message.Re}}<span class="re">re {{.Message.Re}}</span>{{end}}{{end}}</span><span class="kind" data-kind="{{.Message.Kind}}">{{.Message.Kind}}</span></p>{{end}}
+{{define "messageFoot"}}<p class="foot"><span class="foot-start"><span class="seq-n">{{.Message.Seq}}</span>{{with .ReHref}}<a class="re thread-link" href="{{.}}">{{$.ReLabel}}</a>{{else}}{{with .ReLabel}}<span class="re">{{.}}</span>{{end}}{{end}}</span><span class="kind" data-kind="{{.Message.Kind}}">{{.Message.Kind}}</span></p>{{end}}
 `

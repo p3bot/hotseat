@@ -40,6 +40,7 @@ Module `github.com/p3bot/hotseat`.
 | `internal/cli` | Cobra tree, detached bus, text results |
 | `internal/run` | `hotseat run`. Shells out to `start` and `tk` |
 | `internal/run/fake` | Fake agent binary for the run tests |
+| `internal/transcript` | The message title rule `run` and `web` share, and `Mention` |
 | `internal/web` | Loopback page |
 | `assets` | Project icon `hotseat.svg`, embedded for the page |
 
@@ -107,7 +108,7 @@ Task modules are `tasks:hotseat/ticket/triage`, `ticket/review`, `ticket/impleme
 - `run new` stores its whole setup with the chat, and `run continue` launches only from it: the roster's modules and models, the seat, and the permission. Continue refuses a missing chat or an incomplete stored setup before the lease and writes nothing, so there is no watch-only continuation. The bus reads a roster entry's `name` only. Limits (`--timeout`, where `0` is no limit, `--max-*`, `--verbose`) belong to the process and are never stored.
 - A member's environment is `run`'s with `HOTSEAT_ADDRESS` and, when set, an absolute `HOTSEAT_TOKEN_FILE` from `run`'s resolved values (`memberEnv` in `launch.go`). Prompts carry no bus address or token file line. The token itself is never in an environment, a prompt, or an output. The run tests prove `run` sets the environment. Only `start` execing with `os.Environ()` carries it to the agent, so check that when `start` changes.
 - Prompts give the exact `--re` for the kind they ask for. `re` is required on `finding`, the stances, `pass`, `extend`, `deadlock`, `aggregate`, and `fixed`: `concerns` judges a missing `re` as a wrong one, and a `finding` answers its turn only through `re`. `re` adds a check and never replaces a launch window.
-- Each protocol launch reads its whole thread with one unnamed `--thread` read (`threadRead`), and prompt prose names messages through `mention` and `titled`: sender and title, `seq` in brackets. `run` keeps no read position for a member.
+- Each protocol launch reads its whole thread with one unnamed `--thread` read (`threadRead`), and prompt prose names messages through `transcript.Mention`, `ledger.mention` for a seq, and `titled`: sender and title, `seq` in brackets. `run` keeps no read position for a member.
 - Settled, do not reopen:
   - the roster flag is `name=module:model`, and there is no `HOTSEAT_MEMBERS`;
   - the chat name is not a `run new` flag, and `run continue` takes no setup flag;
@@ -115,7 +116,7 @@ Task modules are `tasks:hotseat/ticket/triage`, `ticket/review`, `ticket/impleme
   - member rows replace a join ack;
   - `run.DoneGrace` has no flag;
   - agy has no module, and `herdr` is not a dependency.
-- In `internal/web`, `kindMessages`, `kindList`, and `kindChat` are page modes, not the message field.
+- In `internal/web`, `kindMessages`, `kindList`, `kindChat`, and `kindThread` are page modes, not the message field.
 
 ## Code
 

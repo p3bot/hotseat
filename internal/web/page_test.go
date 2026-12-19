@@ -106,7 +106,7 @@ func TestEveryMessageItemNamesItsSeqAndChat(t *testing.T) {
 			}
 		})
 	}
-	if !strings.Contains(renderPage(t, transcript), "#transcript .where { display: none; }") {
+	if !strings.Contains(renderPage(t, transcript), "#transcript .where, .thread .where { display: none; }") {
 		t.Fatal("transcript shows the chat link on each message")
 	}
 }
@@ -1229,7 +1229,16 @@ __P.showModal = function () {
   this.setAttribute("open", "");
   __shownCount++;
 };
-__P.close = function () { this.removeAttribute("open"); };
+__P.close = function () {
+  if (!this.open) return;
+  this.removeAttribute("open");
+  this.dispatchEvent({ type: "close" });
+};
+__P.focus = function () { document.activeElement = this; };
+// __escape is the browser's Escape on an open modal dialog: cancel, then close unless cancel was prevented.
+function __escape(dialog) {
+  if (dialog.dispatchEvent({ type: "cancel" })) dialog.close();
+}
 function __text(s) { var t = new __Node(3); t.data = s; return t; }
 function __decode(s) {
   var named = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " " };

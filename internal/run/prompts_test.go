@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/p3bot/hotseat/internal/client"
+	"github.com/p3bot/hotseat/internal/transcript"
 )
 
 // promptFixture is a two-member chat at a deadlock: alpha's turn 1, bravo's finding 2, alpha's duplicate 3 that the
@@ -168,7 +169,7 @@ func bareSeqs(value string) bool {
 
 func TestPromptNamesAMessageWithNoTextByItsKind(t *testing.T) {
 	m := client.Message{Seq: 9, From: "bravo", Kind: kindFinding, Body: "\n  \n"}
-	if got := mention(m); got != "bravo's finding (seq 9)" {
+	if got := transcript.Mention(m); got != "bravo's finding (seq 9)" {
 		t.Errorf("mention %q", got)
 	}
 	if got := titled(m); got != "finding (seq 9)" {

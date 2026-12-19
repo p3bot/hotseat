@@ -14,6 +14,7 @@ import (
 
 	"github.com/p3bot/hotseat/internal/bus"
 	"github.com/p3bot/hotseat/internal/client"
+	"github.com/p3bot/hotseat/internal/transcript"
 )
 
 func TestTurnWithoutExactlyOneValidModeIsBadTurn(t *testing.T) {
@@ -90,7 +91,7 @@ func TestSettledNamesTheFindingTheProposalAndTheOutcome(t *testing.T) {
 		{"leading # that is not a heading", "#123 is broken", kindFinding, `Settled "#123 is broken" (finding 4) as proposed by bravo (finding): fix follows.`},
 		{"seven # are not a heading", "####### deep", kindFinding, `Settled "####### deep" (finding 4) as proposed by bravo (finding): fix follows.`},
 		{"no title", " \n#\n", kindFinding, "Settled finding 4 as proposed by bravo (finding): fix follows."},
-		{"long title is cut", long, kindFinding, `Settled "` + strings.Repeat("é", maxTitle) + `…" (finding 4) as proposed by bravo (finding): fix follows.`},
+		{"long title is cut", long, kindFinding, `Settled "` + strings.Repeat("é", transcript.MaxTitle) + `…" (finding 4) as proposed by bravo (finding): fix follows.`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := announcement(settleRec(4, 5, tc.kind, 6), tc.finding, "bravo")
