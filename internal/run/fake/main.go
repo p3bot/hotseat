@@ -73,7 +73,8 @@ type message struct {
 	Body string   `json:"body"`
 	// Re is empty for none, "$re" for the --re value the prompt gives, "$line:key" for that prompt line, or a seq.
 	Re string `json:"re"`
-	// Attributes values fill "$line:key" as Re does, and "$each:key" sends one attribute for each field of that prompt line.
+	// Attributes values fill "$line:key" as Re does, and "$each:key" sends one attribute for each field of that prompt
+	// line. The key listed is the seqs of the prompt's list lines instead of a line.
 	Attributes []attribute `json:"attributes"`
 }
 
@@ -244,12 +245,34 @@ func launch(dir string, p plan, stdin string) {
 	os.Exit(code)
 }
 
-// fromPrompt fills text that names a prompt line. "$line:key" is that line's value.
+// fromPrompt fills text that names a prompt line. "$line:key" is that line's value, and "$line:listed" is the
+// bracketed seq of each list line, separated by spaces.
 func fromPrompt(body, stdin string) string {
-	if key, ok := strings.CutPrefix(body, "$line:"); ok {
-		return between(stdin, "\n"+key+": ", "\n")
+	key, ok := strings.CutPrefix(body, "$line:")
+	if !ok {
+		return body
 	}
-	return body
+	if key == "listed" {
+		return strings.Join(listed(stdin), " ")
+	}
+	return between(stdin, "\n"+key+": ", "\n")
+}
+
+// listed is the seq in brackets at the end of each list line of a prompt, in order.
+func listed(stdin string) []string {
+	var out []string
+	for l := range strings.Lines(stdin) {
+		l = strings.TrimSpace(l)
+		if !strings.HasPrefix(l, "- ") || !strings.HasSuffix(l, ")") {
+			continue
+		}
+		i := strings.LastIndex(l, "(seq ")
+		if i < 0 {
+			continue
+		}
+		out = append(out, strings.TrimSuffix(l[i+len("(seq "):], ")"))
+	}
+	return out
 }
 
 // attrsFromPrompt fills each value that names a prompt line. "$each:key" becomes one attribute for each field of that line.

@@ -307,7 +307,7 @@ func TestLeftoverDoneSenderThatExitsInTheGraceFollowsTheShutdownRule(t *testing.
 			if res.Outcome != bus.OutcomeOK {
 				t.Fatal(res.Reason)
 			}
-			h.send("kept", "owner", kindInstructions, "Review\n\nseat: alpha\n", []string{"alpha"})
+			h.instructed("kept", "alpha", "alpha")
 			launched := statusLaunched
 			h.setMember("kept", "alpha", launched, &live)
 			if tc.session {
@@ -385,7 +385,7 @@ func (h *harness) closingEngine() (*engine, *lockedBuffer) {
 	if res.Outcome != bus.OutcomeOK {
 		h.t.Fatal(res.Reason)
 	}
-	h.send("kept", "owner", kindInstructions, "Review\n\nseat: alpha\n", []string{"alpha", "bravo"})
+	h.instructed("kept", "alpha", "alpha", "bravo")
 	var stderr lockedBuffer
 	cfg := h.base()
 	cfg.Verbose = true
@@ -425,7 +425,7 @@ func TestLaunchThatFindsTheRunClosingStartsNothing(t *testing.T) {
 		launch func(e *engine) error
 	}{
 		{"follow-up", func(e *engine) error {
-			return e.launchMember("bravo", launchFollow, 1, e.followPrompt("bravo", 0, nil, nil))
+			return e.launchMember("bravo", launchFollow, 1, e.followPrompt("bravo", ledger{}, 0, nil))
 		}},
 		{"handoff", func(e *engine) error {
 			return e.launchMember("bravo", launchHandoff, 1, e.handoffPrompt("alpha", "bravo"))
@@ -455,7 +455,7 @@ func TestDoneSeenDuringLaunchSetupStartsNothing(t *testing.T) {
 	h := newHarness(t)
 	e, stderr := h.closingEngine()
 	done := h.send("kept", "alpha", kindDone, "done", []string{"owner"})
-	started, err := e.launchUnless("bravo", launchFollow, 1, e.followPrompt("bravo", 0, nil, nil), func() (bool, error) {
+	started, err := e.launchUnless("bravo", launchFollow, 1, e.followPrompt("bravo", ledger{}, 0, nil), func() (bool, error) {
 		if err := e.finishDone(done); err != errDone {
 			return false, err
 		}
@@ -471,7 +471,7 @@ func TestLaunchAfterTheRunStoppedWithoutDoneStartsNothing(t *testing.T) {
 	h := newHarness(t)
 	e, stderr := h.closingEngine()
 	e.cancel()
-	err := e.launchMember("bravo", launchFollow, 1, e.followPrompt("bravo", 0, nil, nil))
+	err := e.launchMember("bravo", launchFollow, 1, e.followPrompt("bravo", ledger{}, 0, nil))
 	if !errors.Is(err, errStopped) {
 		t.Fatalf("launch %v", err)
 	}
@@ -556,7 +556,7 @@ func TestLaunchWhoseRowWriteIsRefusedForTheLeaseIsKilledAndItsExitIsRecorded(t *
 	if res := h.leaseAs("kept", bus.LeaseAcquire, "next-conductor"); res.Outcome != bus.OutcomeOK {
 		t.Fatal(res.Reason)
 	}
-	err := e.launchMember("bravo", launchFollow, 1, e.followPrompt("bravo", 0, nil, nil))
+	err := e.launchMember("bravo", launchFollow, 1, e.followPrompt("bravo", ledger{}, 0, nil))
 	if !errors.Is(err, errLeaseLost) || !strings.Contains(err.Error(), bus.ReasonLeaseWrite) {
 		t.Fatalf("launch %v", err)
 	}

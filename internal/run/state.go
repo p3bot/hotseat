@@ -550,13 +550,16 @@ func (e *engine) handoffPrompt(from, name string) string {
 	return b.String()
 }
 
-// followPrompt names what the set left for the report: the set's fix records, recipients that did not reply, dropped duplicates, and timed-out members.
-func (e *engine) followPrompt(name string, fixed int, noReply []string, dropped []int64) string {
+// followPrompt names what the set opened by turn left for the report: its fix records, recipients that did not reply,
+// dropped duplicates, and timed-out members.
+func (e *engine) followPrompt(name string, l ledger, turn int64, noReply []string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are %s in chat %s.\n", name, e.name)
 	b.WriteString("The set has finished.\n")
-	fmt.Fprintf(&b, "fixed: %d\n", fixed)
-	fmt.Fprintf(&b, "no reply: %s\ndropped: %s\ntimed-out: %s\n", nameList(noReply), listOrNone(dropped), nameList(e.timedOut()))
+	fmt.Fprintf(&b, "fixed: %d\n", l.fixesOf(turn))
+	fmt.Fprintf(&b, "no reply: %s\n", nameList(noReply))
+	listNote(&b, "Dropped duplicates", titles(l, l.droppedOf(turn)))
+	fmt.Fprintf(&b, "timed-out: %s\n", nameList(e.timedOut()))
 	if len(noReply) > 0 {
 		b.WriteString("A member under no reply sent no say or finding for this set. Do not report its verdicts.\n")
 	}

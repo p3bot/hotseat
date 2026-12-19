@@ -67,7 +67,7 @@ func TestTurnPromptStatesTheModeAndTheWholeBody(t *testing.T) {
 
 func TestAggregatePromptSaysTheAttributesDecideAndTheReportIsForTheReader(t *testing.T) {
 	e := &engine{name: "job", roster: []agent{{name: "alpha"}, {name: "bravo"}}}
-	got := e.aggregatePrompt("alpha", client.Message{Seq: 3}, []int64{6, 7})
+	got := e.aggregatePrompt("alpha", client.Message{Seq: 3}, []client.Message{{Seq: 6}, {Seq: 7}})
 	for _, want := range []string{
 		"one heading per issue that names the issue in words and lists its seqs",
 		"for each duplicate one sentence saying why it is the same issue",

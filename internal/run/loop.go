@@ -448,7 +448,7 @@ func (e *engine) actTurn(msg client.Message, historical bool, seen int64) error 
 	case turnWindingDown:
 		return nil
 	case turnCapped:
-		return e.haltProtocol("", classTurnCap)
+		return e.haltRun(classTurnCap)
 	}
 	if !ok {
 		return e.rejectTurn(msg)
@@ -602,7 +602,7 @@ func (e *engine) followUp(msg client.Message, seen int64) error {
 			return err
 		}
 		if next == "" {
-			return e.haltProtocol("", classNoBackup)
+			return e.haltRun(classNoBackup)
 		}
 		target = next
 	}
@@ -616,7 +616,7 @@ func (e *engine) followUp(msg client.Message, seen int64) error {
 			noReply = append(noReply, name)
 		}
 	}
-	if err := e.launchMember(target, launchFollow, msg.Seq, e.followPrompt(target, l.fixesOf(msg.Seq), noReply, l.droppedOf(msg.Seq))); err != nil {
+	if err := e.launchMember(target, launchFollow, msg.Seq, e.followPrompt(target, l, msg.Seq, noReply)); err != nil {
 		return err
 	}
 	return e.drainHandoff()
@@ -730,12 +730,23 @@ func (e *engine) readFrom(cursor int64) ([]client.Message, error) {
 
 // readOn reads every message after cursor, or every message of kinds when kinds is set.
 func (e *engine) readOn(ctx context.Context, cursor int64, kinds []string) ([]client.Message, error) {
-	msgs, last, err := readAll(ctx, e.call, e.name, cursor, kinds)
+	req := client.ReadRequest{Chat: e.name, Cursor: cursor}
+	if kinds != nil {
+		req.Kinds = &kinds
+	}
+	msgs, last, err := readAll(ctx, e.call, req)
 	if err != nil {
 		return nil, err
 	}
 	e.noteSeen(last)
 	return msgs, nil
+}
+
+// readThreads reads every message of kinds in the threads of roots: each root and every message whose re chain
+// reaches one.
+func (e *engine) readThreads(ctx context.Context, roots []int64, kinds []string) ([]client.Message, error) {
+	msgs, _, err := readAll(ctx, e.call, client.ReadRequest{Chat: e.name, Kinds: &kinds, Threads: roots})
+	return msgs, err
 }
 
 // caller makes one bus call. Any outcome but ok is an error.
@@ -744,14 +755,12 @@ type caller func(ctx context.Context, op string, body any) (client.Result, error
 // readPage is the read limit. A shorter page is the last.
 const readPage = 200
 
-// readAll reads every message of the chat name after cursor, or every message of kinds when kinds is set, following the cursor
-// to the end. It returns the messages and the last cursor it read from.
-func readAll(ctx context.Context, call caller, name string, cursor int64, kinds []string) ([]client.Message, int64, error) {
+// readAll reads every message req selects after its cursor, following the cursor to the end. It returns the messages
+// and the last cursor it read from.
+func readAll(ctx context.Context, call caller, req client.ReadRequest) ([]client.Message, int64, error) {
 	var all []client.Message
-	req := client.ReadRequest{Chat: name, Limit: readPage}
-	if kinds != nil {
-		req.Kinds = &kinds
-	}
+	req.Limit = readPage
+	cursor := req.Cursor
 	for {
 		req.Cursor = cursor
 		res, err := call(ctx, "read", req)

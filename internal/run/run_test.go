@@ -124,6 +124,7 @@ type messageFile struct {
 	// Re is empty for none, "$re" for the --re value the prompt gives, "$line:key" for that prompt line, or a seq.
 	Re string `json:"re,omitempty"`
 	// Attributes fill "$line:key" as Re does, and "$each:key" sends one attribute for each field of that prompt line.
+	// The key listed is the seq in brackets of each list line, such as the findings an aggregate prompt lists.
 	Attributes []client.Attribute `json:"attributes,omitempty"`
 }
 
@@ -1537,7 +1538,7 @@ func TestDoneFromTheBackupCloses(t *testing.T) {
 	if res.Outcome != bus.OutcomeOK {
 		t.Fatal(res.Reason)
 	}
-	h.send("kept", "owner", kindInstructions, "Review\n\nseat: alpha\n", []string{"alpha", "bravo"})
+	h.instructed("kept", "alpha", "alpha", "bravo")
 	launched := statusLaunched
 	timed := statusTimedOut
 	exited := statusExited
@@ -1680,7 +1681,7 @@ func TestResumeClosesBeforeLaunchWhenDoneIsAlreadyStored(t *testing.T) {
 	if res.Outcome != bus.OutcomeOK {
 		t.Fatal(res.Reason)
 	}
-	h.send("kept", "owner", kindInstructions, "Review\n\nseat: alpha\n", []string{"alpha", "bravo", "charlie"})
+	h.instructed("kept", "alpha", "alpha", "bravo", "charlie")
 	h.send("kept", "alpha", "turn", "review", []string{"bravo", "charlie"}, serial)
 	h.send("kept", "alpha", "done", "finished", nil)
 	cfg := h.base()
@@ -1841,7 +1842,7 @@ func TestResumeDoesNotReportARejectedTurnAgain(t *testing.T) {
 	if res.Outcome != bus.OutcomeOK {
 		t.Fatal(res.Reason)
 	}
-	h.send("kept", "owner", kindInstructions, "Review\n\nseat: alpha\n", []string{"alpha", "bravo"})
+	h.instructed("kept", "alpha", "alpha", "bravo")
 	h.send("kept", "alpha", "turn", "nope", nil)
 	cfg := h.continuing("kept")
 	runUntil := func(want int) {
@@ -2016,7 +2017,7 @@ func TestRestartDeadPidTimesOutBeforeLaunchAndLivePidIsWaited(t *testing.T) {
 	if res.Outcome != bus.OutcomeOK {
 		t.Fatal(res.Reason)
 	}
-	h.send("review-ticket-foo-x234", "owner", kindInstructions, "Review\n\nseat: alpha\n", []string{"alpha", "bravo"})
+	h.instructed("review-ticket-foo-x234", "alpha", "alpha", "bravo")
 	launched := statusLaunched
 	h.setMember("review-ticket-foo-x234", "alpha", launched, &deadPID)
 	joined := h.do("join", client.JoinRequest{Chat: "review-ticket-foo-x234", Name: "alpha"})
@@ -2095,7 +2096,7 @@ func TestResumeDoesNotAdoptOrSignalALiveProcessWhoseStartTokenDiffers(t *testing
 	if res.Outcome != bus.OutcomeOK {
 		t.Fatal(res.Reason)
 	}
-	h.send("kept", "owner", kindInstructions, "Review\n\nseat: alpha\n", []string{"alpha"})
+	h.instructed("kept", "alpha", "alpha")
 	h.setMemberProc("kept", "alpha", statusLaunched, &live, token+"1")
 	h.send("kept", "alpha", "done", "yes", nil)
 	cfg := h.continuing("kept")
@@ -2143,7 +2144,7 @@ func TestForeignProcessLimitStopsTheProcess(t *testing.T) {
 	if res.Outcome != bus.OutcomeOK {
 		t.Fatal(res.Reason)
 	}
-	h.send("kept", "owner", kindInstructions, "Review\n\nseat: alpha\n", []string{"alpha", "bravo"})
+	h.instructed("kept", "alpha", "alpha", "bravo")
 	launched := statusLaunched
 	h.setMember("kept", "alpha", launched, &live)
 	h.setMember("kept", "bravo", launched, nil)
@@ -2219,7 +2220,7 @@ func TestDoneDuringLivePidWaitStopsBeforeTheLimit(t *testing.T) {
 	if res.Outcome != bus.OutcomeOK {
 		t.Fatal(res.Reason)
 	}
-	h.send("kept", "owner", kindInstructions, "Review\n\nseat: alpha\n", []string{"alpha"})
+	h.instructed("kept", "alpha", "alpha")
 	launched := statusLaunched
 	h.setMember("kept", "alpha", launched, &live)
 	cfg := h.continuing("kept")
@@ -2279,7 +2280,7 @@ func TestLivePidBlocksTheNextLaunch(t *testing.T) {
 	if res.Outcome != bus.OutcomeOK {
 		t.Fatal(res.Reason)
 	}
-	h.send("kept", "owner", kindInstructions, "Review\n\nseat: bravo\n", []string{"alpha", "bravo"})
+	h.instructed("kept", "bravo", "alpha", "bravo")
 	launched := statusLaunched
 	exited := statusExited
 	h.setMember("kept", "alpha", launched, &live)
@@ -2390,7 +2391,7 @@ func TestStoredDoneStopsALivePidWithoutASession(t *testing.T) {
 	if res.Outcome != bus.OutcomeOK {
 		t.Fatal(res.Reason)
 	}
-	h.send("kept", "owner", kindInstructions, "Review\n\nseat: alpha\n", []string{"alpha", "bravo"})
+	h.instructed("kept", "alpha", "alpha", "bravo")
 	launched := statusLaunched
 	h.setMember("kept", "alpha", launched, &live)
 	exited := statusExited
@@ -2451,7 +2452,7 @@ func TestStoredDoneStopsALivePidWithASession(t *testing.T) {
 	if res.Outcome != bus.OutcomeOK {
 		t.Fatal(res.Reason)
 	}
-	h.send("kept", "owner", kindInstructions, "Review\n\nseat: alpha\n", []string{"alpha", "bravo"})
+	h.instructed("kept", "alpha", "alpha", "bravo")
 	launched := statusLaunched
 	h.setMember("kept", "alpha", launched, &live)
 	n := "alpha"
@@ -2502,7 +2503,7 @@ func TestRestartSkipsAFinishedTurnAndResumesAfterSay(t *testing.T) {
 	if res.Outcome != bus.OutcomeOK {
 		t.Fatal(res.Reason)
 	}
-	h.send("kept", "owner", kindInstructions, "Review\n\nseat: alpha\n", []string{"alpha", "bravo"})
+	h.instructed("kept", "alpha", "alpha", "bravo")
 	launched := statusLaunched
 	exited := statusExited
 	for _, name := range []string{"alpha", "bravo"} {
@@ -2555,7 +2556,7 @@ func TestResumeLaunchesAnExitedRecipientWhoHasNotSpoken(t *testing.T) {
 	if res.Outcome != bus.OutcomeOK {
 		t.Fatal(res.Reason)
 	}
-	h.send("kept", "owner", kindInstructions, "Review\n\nseat: alpha\n", []string{"alpha", "bravo"})
+	h.instructed("kept", "alpha", "alpha", "bravo")
 	launched := statusLaunched
 	exited := statusExited
 	for _, name := range []string{"alpha", "bravo"} {
@@ -2608,7 +2609,7 @@ func TestContinueLaunchesTheOpenTurnWithTheStoredModuleModelAndPermission(t *tes
 	if res.Outcome != bus.OutcomeOK {
 		t.Fatal(res.Reason)
 	}
-	h.send("kept", "owner", kindInstructions, "Review\n\nseat: alpha\n", []string{"alpha", "bravo"})
+	h.instructed("kept", "alpha", "alpha", "bravo")
 	launched := statusLaunched
 	exited := statusExited
 	for _, name := range []string{"alpha", "bravo"} {
@@ -2696,7 +2697,7 @@ func TestRestartLaunchesAnOlderRecipientBeforeALaterTurn(t *testing.T) {
 	if res.Outcome != bus.OutcomeOK {
 		t.Fatal(res.Reason)
 	}
-	h.send("kept", "owner", kindInstructions, "Review\n\nseat: alpha\n", []string{"alpha", "bravo"})
+	h.instructed("kept", "alpha", "alpha", "bravo")
 	launched := statusLaunched
 	exited := statusExited
 	h.setMember("kept", "alpha", launched, nil)
@@ -2977,7 +2978,7 @@ func turnLaunches(t *testing.T, live bool, mode string, before, after []note) (i
 		if res.Outcome != bus.OutcomeOK {
 			t.Fatal(res.Reason)
 		}
-		h.send(name, "owner", kindInstructions, "Review\n\nseat: alpha\n", []string{"alpha", "bravo", "charlie"})
+		h.instructed(name, "alpha", "alpha", "bravo", "charlie")
 		launched := statusLaunched
 		exited := statusExited
 		for _, m := range []string{"alpha", "bravo", "charlie"} {
@@ -3076,7 +3077,8 @@ func TestMemberIsLaunchedForATurnOnlyUntilItAnswersTheSender(t *testing.T) {
 		launched      bool
 	}{
 		{name: "say to sender", after: []note{{"bravo", kindSay, []string{"alpha"}}}},
-		{name: "finding to sender", after: []note{{"bravo", kindFinding, []string{"charlie", "alpha"}}}},
+		// A finding answers only through its re, and a note carries none.
+		{name: "finding to sender with no re", after: []note{{"bravo", kindFinding, []string{"charlie", "alpha"}}}, launched: true},
 		{name: "ask to owner", after: []note{{"bravo", "ask", []string{"owner"}}}, launched: true},
 		{name: "say to another member", after: []note{{"bravo", kindSay, []string{"charlie"}}}, launched: true},
 		{name: "say to all", after: []note{{"bravo", kindSay, []string{"all"}}}, launched: true},

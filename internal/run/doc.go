@@ -30,9 +30,10 @@
 // naming the stopping done, written before the close. Records are facts
 // keyed by message seq and hold no phase, mode, or cursor. run reads them once
 // at start and keeps each one a write returns, and a continuation resumes from
-// them and the transcript. The one message run sends about a decision is
-// settled, to owner, because no participant states a settle. Nothing reads it
-// as state.
+// them and the transcript. run sends no message that it reads back as state.
+// Its messages for readers are settled, to owner, because no participant
+// states a settle, and restarted, to the roster in the finding's thread, when
+// a continuation restarts a discussion whose thread holds an earlier stance.
 //
 // run holds the chat's conductor lease from before it acts on the
 // chat until it exits. It mints a random holder at start, renews the
@@ -59,15 +60,19 @@
 // died enforces none, and a continuation gives each process it adopts the
 // full limit, counted from adoption.
 //
-// Every prompt names the exact --re for the kind it asks for. A message whose
-// re is present and is not the message run expects is rejected under its
-// kind's class. A missing re is judged by the transcript windows. A protocol
-// error carries its class and the member it names as attributes and the message
-// that caused it in re. Its body is a sentence for a reader, and nothing reads
-// it. An error a continuation can meet again takes a transaction id derived
-// from its fact, so it is stored once. A stored copy with the same class,
-// member, and re is that error whatever its body says, so a build that words
-// the sentence differently continues the chat.
+// Every prompt names the exact --re for the kind it asks for. A finding,
+// stance, pass, extend, deadlock, aggregate, or fixed whose re is missing or
+// is not the message run expects is rejected under its kind's class, so what
+// run counts is what the thread holds. Each protocol launch gives one unnamed
+// read of its whole thread, and its prompt names messages by sender and title
+// with the seq in brackets. A protocol error carries its class and the member
+// it names as attributes. Its re is the message that caused it, or, when none
+// did and it is about one launch, that launch's thread root. An error about
+// the run as a whole names no message. Its body is a sentence for a reader,
+// and nothing reads it. An error a continuation can meet again takes a
+// transaction id derived from its fact, so it is stored once. A stored copy
+// with the same class, member, and re is that error whatever its body says, so
+// a build that words the sentence differently continues the chat.
 //
 // run writes no stdout text. New and Continue report values to a Reporter their
 // caller supplies: the header once the chat and lease are held, and the

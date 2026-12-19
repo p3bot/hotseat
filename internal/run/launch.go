@@ -107,7 +107,7 @@ func (e *engine) answered(name string, turn client.Message) (bool, error) {
 }
 
 // replies reports whether m is name's answer to turn: a say or finding from name whose re names the turn.
-// With no re, it answers when it names the turn's sender in to, and all does not count.
+// A say with no re answers when it names the turn's sender in to, and all does not count. A finding needs its re.
 func replies(m client.Message, name string, turn client.Message) bool {
 	if m.From != name || (m.Kind != kindSay && m.Kind != kindFinding) {
 		return false
@@ -115,12 +115,13 @@ func replies(m client.Message, name string, turn client.Message) bool {
 	if m.Re != nil {
 		return *m.Re == turn.Seq
 	}
-	return slices.Contains(m.To, turn.From)
+	return m.Kind == kindSay && slices.Contains(m.To, turn.From)
 }
 
-// concerns reports whether m's re is absent or names seq. A missing re costs readability only, and a wrong one states something false.
+// concerns reports whether m's re names seq. A missing re is judged as a wrong one, so what run counts is what the
+// thread of seq holds.
 func concerns(m client.Message, seq int64) bool {
-	return m.Re == nil || *m.Re == seq
+	return m.Re != nil && *m.Re == seq
 }
 
 // launchUnless runs one member process under its slot and reports whether it started one. seq is the message the launch
@@ -469,7 +470,7 @@ func (e *engine) drainHandoff() error {
 			return err
 		}
 		if next == "" {
-			return e.haltProtocol("", classNoBackup)
+			return e.haltRun(classNoBackup)
 		}
 		if err := e.launchMember(next, launchHandoff, h.seq, e.handoffPrompt(h.from, next)); err != nil {
 			return err
@@ -507,22 +508,35 @@ func mintTx() (string, error) {
 	return hex.EncodeToString(buf[:]), nil
 }
 
-// sendErr sends an error that names no message, under a random transaction id, and returns the stored seq.
+// sendErr sends an error about the run as a whole, which names no message, under a random transaction id, and
+// returns the stored seq.
 func (e *engine) sendErr(member, class string) (int64, error) {
 	seq, _, err := e.storeErr(member, class, 0, "")
 	return seq, err
 }
 
-// haltProtocol sends the halting protocol error class and stops the run on it.
-func (e *engine) haltProtocol(member, class string) error {
-	seq, err := e.sendErr(member, class)
+// haltProtocol sends a halting protocol error about one launch, whose member owed a message and sent none, and stops
+// the run on it. re is the thread root of that launch.
+func (e *engine) haltProtocol(member, class string, re int64) error {
+	seq, _, err := e.storeErr(member, class, re, "")
 	if err != nil {
 		return err
 	}
 	return e.noteHalt(&protocolStop{class: class, seq: seq})
 }
 
-// protocolErr sends a finding-protocol error about the message at re, under a random transaction id.
+// haltRun sends a halting error about the run as a whole, which names no message wherever it fires, and stops the
+// run on it.
+func (e *engine) haltRun(class string) error {
+	seq, err := e.sendErr("", class)
+	if err != nil {
+		return err
+	}
+	return e.noteHalt(&protocolStop{class: class, seq: seq})
+}
+
+// protocolErr sends a finding-protocol error under a random transaction id. re is the message that caused it, or,
+// when none did, the thread root of the launch it is about.
 func (e *engine) protocolErr(member, class string, re int64) error {
 	_, _, err := e.storeErr(member, class, re, "")
 	return err

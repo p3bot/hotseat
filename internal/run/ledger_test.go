@@ -81,13 +81,13 @@ func fixRec(s client.Settle, fixed int64) client.Fix {
 
 func TestClosedSetsFindingsAreItsRecordsAndAnOpenSetsComeFromItsWindow(t *testing.T) {
 	msgs := tx(
-		msg("b", kindFinding, "before any set", abc...),         // 1
-		with(msg("a", kindTurn, "review", "a", "b"), parallel),  // 2
-		msg("b", kindFinding, "in window", abc...),              // 3
-		msg("c", kindFinding, "not a recipient", abc...),        // 4
-		msg("b", kindFinding, "after the set record", abc...),   // 5
-		msg("a", kindTurn, "mode: parallel\nno attribute", "b"), // 6
-		msg("b", kindFinding, "after a bad turn", abc...),       // 7
+		msg("b", kindFinding, "before any set", abc...),                     // 1
+		with(msg("a", kindTurn, "review", "a", "b"), parallel),              // 2
+		withSeqRe(msg("b", kindFinding, "in window", abc...), 2),            // 3
+		withSeqRe(msg("c", kindFinding, "not a recipient", abc...), 2),      // 4
+		withSeqRe(msg("b", kindFinding, "after the set record", abc...), 2), // 5
+		msg("a", kindTurn, "mode: parallel\nno attribute", "b"),             // 6
+		withSeqRe(msg("b", kindFinding, "after a bad turn", abc...), 2),     // 7
 	)
 	open := ledgerOf(msgs, records{})
 	// The seat's later turn ends the open set, even with a mode run rejects.
@@ -105,16 +105,20 @@ func TestClosedSetsFindingsAreItsRecordsAndAnOpenSetsComeFromItsWindow(t *testin
 	}
 }
 
-func TestFindingInTwoOpenWindowsBelongsToTheFirstSet(t *testing.T) {
+func TestFindingInTwoOpenWindowsBelongsToTheSetItsReNames(t *testing.T) {
 	msgs := tx(
-		with(msg("a", kindTurn, "r", "b", "c"), parallel), // 1
-		with(msg("b", kindTurn, "q", "c"), serial),        // 2
-		msg("c", kindFinding, "f", abc...),                // 3
-		withSeqRe(msg("c", kindFixed, "done", abc...), 3), // 4
-		msg("c", kindFinding, "g", abc...),                // 5
+		with(msg("a", kindTurn, "r", "b", "c"), parallel),      // 1
+		with(msg("b", kindTurn, "q", "c"), serial),             // 2
+		withSeqRe(msg("c", kindFinding, "f", abc...), 1),       // 3
+		withSeqRe(msg("c", kindFixed, "done", abc...), 3),      // 4
+		withSeqRe(msg("c", kindFinding, "g", abc...), 2),       // 5
+		msg("c", kindFinding, "no re in both windows", abc...), // 6
 	)
 	if got := seqs(ledgerOf(msgs[:3], records{}).findingsOf(1)); slices.Compare(got, []int64{3}) != 0 {
 		t.Fatalf("first set %v", got)
+	}
+	if open := ledgerOf(msgs, records{}); open.valid(6) {
+		t.Fatal("a finding with no re opened a discussion")
 	}
 	s := settleRec(3, 3, kindFinding, 3)
 	l := ledgerOf(msgs, records{
@@ -133,13 +137,13 @@ func TestFindingInTwoOpenWindowsBelongsToTheFirstSet(t *testing.T) {
 
 func TestFindingDuringAnotherSetsDiscussionsOpensNothing(t *testing.T) {
 	msgs := tx(
-		with(msg("a", kindTurn, "r", "b", "c"), parallel), // 1
-		with(msg("b", kindTurn, "q", "c"), serial),        // 2
-		msg("c", kindFinding, "f", abc...),                // 3
-		msg("c", kindFinding, "in a discussion", abc...),  // 4
-		msg("c", kindFinding, "before the fix", abc...),   // 5
-		withSeqRe(msg("c", kindFixed, "done", abc...), 3), // 6
-		msg("c", kindFinding, "after the fix", abc...),    // 7
+		with(msg("a", kindTurn, "r", "b", "c"), parallel),              // 1
+		with(msg("b", kindTurn, "q", "c"), serial),                     // 2
+		withSeqRe(msg("c", kindFinding, "f", abc...), 1),               // 3
+		withSeqRe(msg("c", kindFinding, "in a discussion", abc...), 2), // 4
+		withSeqRe(msg("c", kindFinding, "before the fix", abc...), 2),  // 5
+		withSeqRe(msg("c", kindFixed, "done", abc...), 3),              // 6
+		withSeqRe(msg("c", kindFinding, "after the fix", abc...), 2),   // 7
 	)
 	s := settleRec(3, 3, kindFinding, 4)
 	l := ledgerOf(msgs, records{
@@ -159,11 +163,11 @@ func TestFindingDuringAnotherSetsDiscussionsOpensNothing(t *testing.T) {
 	}
 	// A set with two findings and no grouping has closed and its discussions have not opened, so they have not ended.
 	ungrouped := ledgerOf(tx(
-		with(msg("a", kindTurn, "r", "b", "c"), parallel), // 1
-		with(msg("b", kindTurn, "q", "c"), serial),        // 2
-		msg("c", kindFinding, "f", abc...),                // 3
-		msg("c", kindFinding, "g", abc...),                // 4
-		msg("c", kindFinding, "before the grouping", abc...),
+		with(msg("a", kindTurn, "r", "b", "c"), parallel),                  // 1
+		with(msg("b", kindTurn, "q", "c"), serial),                         // 2
+		withSeqRe(msg("c", kindFinding, "f", abc...), 1),                   // 3
+		withSeqRe(msg("c", kindFinding, "g", abc...), 1),                   // 4
+		withSeqRe(msg("c", kindFinding, "before the grouping", abc...), 2), // 5
 	), records{sets: []client.Set{setRec(1, 4, 3, 4)}})
 	if ungrouped.valid(5) {
 		t.Fatal("a finding before the grouping opened a discussion")
@@ -174,11 +178,11 @@ func TestSetWithNoFindingsOpensAndEndsItsDiscussionsAtItsSetRecord(t *testing.T)
 	turn := with(msg("a", kindTurn, "r", "b"), parallel)
 	turn.Seq = 1
 	msgs := tx(
-		turn,                                  // 1
-		msg("b", kindSay, "clean", "a"),       // 2
-		msg("b", kindFinding, "late", abc...), // 3
-		with(msg("a", kindTurn, "next", "b"), serial), // 4
-		msg("b", kindFinding, "next", abc...),         // 5
+		turn,                            // 1
+		msg("b", kindSay, "clean", "a"), // 2
+		withSeqRe(msg("b", kindFinding, "late", abc...), 1), // 3
+		with(msg("a", kindTurn, "next", "b"), serial),       // 4
+		withSeqRe(msg("b", kindFinding, "next", abc...), 4), // 5
 	)
 	recs := records{sets: []client.Set{setRec(1, 2)}}
 	l := ledgerOf(msgs, recs)
@@ -201,17 +205,17 @@ func TestSetWithNoFindingsOpensAndEndsItsDiscussionsAtItsSetRecord(t *testing.T)
 
 func TestOpenSetEndsAtItsTargetsNextTurnOrDone(t *testing.T) {
 	l := ledgerOf(tx(
-		with(msg("a", kindTurn, "r", "b"), parallel), // 1
-		msg("b", kindFinding, "inside", abc...),      // 2
-		msg("a", kindDone, "early", "owner"),         // 3
-		msg("b", kindFinding, "after done", abc...),  // 4
+		with(msg("a", kindTurn, "r", "b"), parallel),              // 1
+		withSeqRe(msg("b", kindFinding, "inside", abc...), 1),     // 2
+		msg("a", kindDone, "early", "owner"),                      // 3
+		withSeqRe(msg("b", kindFinding, "after done", abc...), 1), // 4
 	), records{})
 	if got := seqs(l.findings()); slices.Compare(got, []int64{2}) != 0 {
 		t.Fatalf("valid %v", got)
 	}
 	open := newLedger(tx(
 		with(msg("b", kindTurn, "r", "c"), parallel),
-		msg("c", kindFinding, "f", abc...),
+		withSeqRe(msg("c", kindFinding, "f", abc...), 1),
 	), records{}, abc, map[string]string{}, seatA)
 	if got := seqs(open.findings()); slices.Compare(got, []int64{2}) != 0 {
 		t.Fatalf("a set with no target runs without end: %v", got)
@@ -255,9 +259,9 @@ func TestUnresolvedNamesUnsettledAndUnfixedFindings(t *testing.T) {
 
 func TestStopBeforeASetRecordReadsTheOpenSetFromItsWindow(t *testing.T) {
 	msgs := tx(
-		with(msg("a", kindTurn, "r", "b"), parallel), // 1
-		msg("b", kindFinding, "f", abc...),           // 2
-		msg("a", kindDone, "early", "owner"),         // 3
+		with(msg("a", kindTurn, "r", "b"), parallel),     // 1
+		withSeqRe(msg("b", kindFinding, "f", abc...), 1), // 2
+		msg("a", kindDone, "early", "owner"),             // 3
 	)
 	l := ledgerOf(msgs, records{sets: []client.Set{setRec(1, 4, 2)}, groupings: []client.Grouping{groupingRec(1, 4)}})
 	cut := l.before(3)
@@ -518,16 +522,24 @@ func TestSetAggregatesOnlyWithTwoRecordedFindingsAndNoGrouping(t *testing.T) {
 	}
 }
 
-func TestRecipientIsUnansweredWithoutASayOrFindingToTheTurnSender(t *testing.T) {
+func TestRecipientIsUnansweredWithoutASayToTheTurnSenderOrAFindingNamingTheTurn(t *testing.T) {
 	l := ledgerOf(tx(
 		with(msg("a", kindTurn, "r", "a", "b", "c", "x"), parallel), // 1
 		msg("a", kindSay, "verdicts", "a"),                          // 2
 		msg("b", kindSay, "to all", "all"),                          // 3
-		msg("c", kindFinding, "f", abc...),                          // 4
+		withSeqRe(msg("c", kindFinding, "f", abc...), 1),            // 4
 		msg("b", kindSay, "late", "a"),                              // 5
 	), records{sets: []client.Set{setRec(1, 4, 4)}, groupings: []client.Grouping{groupingRec(1, 4)}})
 	if got := l.unanswered(l.turns[0]); slices.Compare(got, []string{"b"}) != 0 {
 		t.Fatalf("unanswered %v, want b", got)
+	}
+	// A finding with no re does not answer, even addressed to the turn's sender.
+	bare := ledgerOf(tx(
+		with(msg("a", kindTurn, "r", "c"), parallel), // 1
+		msg("c", kindFinding, "f", abc...),           // 2
+	), records{sets: []client.Set{setRec(1, 2)}})
+	if got := bare.unanswered(bare.turns[0]); slices.Compare(got, []string{"c"}) != 0 {
+		t.Fatalf("unanswered %v, want c", got)
 	}
 }
 

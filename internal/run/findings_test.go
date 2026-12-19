@@ -44,9 +44,9 @@ var (
 	parallel = client.Attribute{Key: attrMode, Value: modeParallel}
 	serial   = client.Attribute{Key: attrMode, Value: modeSerial}
 	// oneGroup is a scripted aggregate that makes every finding one issue.
-	oneGroup = []client.Attribute{{Key: attrGroup, Value: "$line:findings"}}
+	oneGroup = []client.Attribute{{Key: attrGroup, Value: "$line:listed"}}
 	// ownGroups is a scripted aggregate that makes each finding its own issue.
-	ownGroups = []client.Attribute{{Key: attrGroup, Value: "$each:findings"}}
+	ownGroups = []client.Attribute{{Key: attrGroup, Value: "$each:listed"}}
 )
 
 // script appends launch steps for name. Every scripted member joins on each launch.
@@ -64,8 +64,16 @@ func on(prompt string, msgs ...messageFile) stepFile {
 	return stepFile{On: prompt, Send: msgs}
 }
 
+// requiresRe are the kinds run rejects without the re their prompt gives.
+var requiresRe = append([]string{kindFinding, kindPass, kindExtend, kindDeadlock, kindAggregate, kindFixed}, stanceKinds...)
+
+// says is a scripted message of kind to names. A kind in requiresRe carries the first --re its prompt gives.
 func says(kind string, to ...string) messageFile {
-	return messageFile{Kind: kind, To: to, Body: kind}
+	m := messageFile{Kind: kind, To: to, Body: kind}
+	if slices.Contains(requiresRe, kind) {
+		m.Re = "$re"
+	}
+	return m
 }
 
 // withRe is m sent with re, which the fake fills as messageFile.Re describes.
@@ -137,19 +145,27 @@ func (h *harness) callIndex(name, text string) int {
 	return -1
 }
 
-// promptStart is the start seq a discussion or stall prompt names.
-func promptStart(t *testing.T, prompt string) int64 {
-	t.Helper()
-	_, rest, ok := strings.Cut(prompt, "\nstart: ")
-	if !ok {
-		t.Fatalf("no start in %q", prompt)
+// launchFor is the opening line of a launch prompt about finding f, such as a promptDiscussion launch.
+func launchFor(launch string, f client.Message) string {
+	return launch + " for " + mention(f) + ".\n"
+}
+
+// aggregateList is the list of a set's findings an aggregate prompt gives.
+func aggregateList(findings ...client.Message) string {
+	out := "The set's findings:\n"
+	for _, f := range findings {
+		out += "- " + mention(f) + "\n"
 	}
-	line, _, _ := strings.Cut(rest, "\n")
-	n, err := strconv.ParseInt(line, 10, 64)
-	if err != nil {
-		t.Fatal(err)
+	return out
+}
+
+// threadRead is the thread read command a protocol prompt gives in chat name for roots.
+func threadRead(name string, roots ...client.Message) string {
+	cmd := "hotseat chat read " + name
+	for _, r := range roots {
+		cmd += " --thread " + seqOf(r)
 	}
-	return n
+	return cmd + " --limit 200\n"
 }
 
 func seqOf(m client.Message) string {
@@ -245,7 +261,7 @@ func TestTwoFindingsAreDiscussedInOrderAndFixedBeforeTheFollowUp(t *testing.T) {
 	h.review("alpha", "alpha", "bravo", "charlie")
 	h.script("alpha",
 		on(promptTurn, says(kindSay, "alpha")),
-		on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "report", Attributes: ownGroups}),
+		on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "report", Attributes: ownGroups, Re: "$re"}),
 		on(promptDiscussion, says(kindAgree, abcRoster...)),
 		on(promptDiscussion, says(kindAgree, abcRoster...)),
 		stepFile{On: promptFollow, Send: []messageFile{{Kind: kindDone, To: []string{"owner"}, Body: "outcome: hold\nstub"}}},
@@ -297,17 +313,17 @@ func TestTwoFindingsAreDiscussedInOrderAndFixedBeforeTheFollowUp(t *testing.T) {
 		t.Fatalf("order: %+v", msgs)
 	}
 	// Each discussion runs to its end before the next opens.
-	f2First := h.callIndex("charlie", "finding: "+seqOf(f2))
-	if f2First < h.callIndex("bravo", promptFix) || f2First < h.callIndex("alpha", "finding: "+seqOf(f1)) {
+	f2First := h.callIndex("charlie", launchFor(promptDiscussion, f2))
+	if f2First < h.callIndex("bravo", promptFix) || f2First < h.callIndex("alpha", launchFor(promptDiscussion, f1)) {
 		t.Fatalf("second discussion overlapped the first: %+v", h.calls())
 	}
-	// Each prompt names where its own discussion begins, so the first discussion's stances are history in the second.
+	// Each prompt reads only its own finding's thread, so the first discussion's stances are not in the second's read.
 	if c := h.launchesWith("charlie", promptDiscussion); len(c) != 2 ||
-		promptStart(t, c[0].Stdin) != recs.groupings[0].After || promptStart(t, c[1].Stdin) != fixed[0].Seq {
+		!strings.Contains(c[0].Stdin, threadRead(name, f1)) || !strings.Contains(c[1].Stdin, threadRead(name, f2)) {
 		t.Fatalf("charlie discussion prompts %+v", c)
 	}
 	follow := h.launchesWith("alpha", promptFollow)
-	if len(follow) != 1 || !strings.Contains(follow[0].Stdin, "fixed: 2\n") || h.callIndex("alpha", promptFollow) < h.callIndex("charlie", "finding: "+seqOf(f2)) {
+	if len(follow) != 1 || !strings.Contains(follow[0].Stdin, "fixed: 2\n") || h.callIndex("alpha", promptFollow) < h.callIndex("charlie", launchFor(promptDiscussion, f2)) {
 		t.Fatalf("follow-up %+v", follow)
 	}
 	for _, part := range []string{
@@ -442,7 +458,7 @@ func TestDeadlockHaltsReportsAndExitsUnresolved(t *testing.T) {
 	// An unresolved stop is not an error stop.
 	h.wantNoStopError(name)
 	report := h.launchesWith("a3", promptReport)
-	if len(report) != 1 || !strings.Contains(report[0].Stdin, "finding: "+seqOf(f)+"\n") || !strings.Contains(report[0].Stdin, "disagree: a1\n") {
+	if len(report) != 1 || !strings.Contains(report[0].Stdin, "A deadlock on "+mention(f)+" stopped the run.\n") || !strings.Contains(report[0].Stdin, "disagree: a1\n") {
 		t.Fatalf("report %+v", report)
 	}
 	if len(h.launchesWith("a1", promptFix)) != 0 || len(h.launchesWith("a3", promptFollow)) != 0 {
@@ -601,6 +617,22 @@ func TestStanceWindowViolationsReportAndLeaveTheProposal(t *testing.T) {
 			class: classBadStance, from: "charlie", kind: kindAgree,
 		},
 		{
+			name: "stance with no re",
+			setup: func(h *harness) {
+				h.script("charlie", on(promptDiscussion, withRe(says(kindAgree, abcRoster...), "")))
+				settles(h, abcRoster, "alpha", "charlie")
+			},
+			class: classBadStance, from: "charlie", kind: kindAgree,
+		},
+		{
+			name: "two stances, one with no re",
+			setup: func(h *harness) {
+				h.script("charlie", on(promptDiscussion, says(kindAgree, abcRoster...), withRe(says(kindObject, abcRoster...), "")))
+				settles(h, abcRoster, "alpha", "charlie")
+			},
+			class: classExtraStance, from: "charlie",
+		},
+		{
 			name: "two stances, one with a wrong re",
 			setup: func(h *harness) {
 				h.script("charlie", on(promptDiscussion, withRe(says(kindAgree, abcRoster...), "$re"), withRe(says(kindObject, abcRoster...), "1")))
@@ -627,12 +659,12 @@ func TestStanceWindowViolationsReportAndLeaveTheProposal(t *testing.T) {
 				t.Fatalf("%v\n%s", res.err, res.out)
 			}
 			msgs := h.messages(name)
-			want, group := fact(tc.from, tc.class, 0), eventLine("error", "class", tc.class, "member", tc.from)
+			// An error no message caused names the finding under discussion, the root of its launch's thread.
+			cause := first(msgs, "bravo", kindFinding)
 			if tc.kind != "" {
-				bad := first(msgs, tc.from, tc.kind)
-				want.re = bad.Seq
-				group = eventLine("error", "class", tc.class, "member", tc.from, "seq", bad.Seq)
+				cause = first(msgs, tc.from, tc.kind)
 			}
+			want, group := fact(tc.from, tc.class, cause.Seq), eventLine("error", "class", tc.class, "member", tc.from, "seq", cause.Seq)
 			wantErrors(t, msgs, want)
 			if !strings.Contains(res.stderr, group) {
 				t.Fatalf("no event %q\n%s", group, res.stderr)
@@ -666,6 +698,7 @@ func TestPassTakesEffectOnlyFromOneStanceToOneEligibleMember(t *testing.T) {
 		{name: "to the proposer with no objection", launch: []messageFile{agree, pass("bravo")}, bad: 1, next: "delta"},
 		{name: "twice", launch: []messageFile{agree, pass("alpha"), pass("alpha")}, bad: 2, next: "delta"},
 		{name: "with a wrong re", launch: []messageFile{agree, withRe(pass("alpha"), "1")}, bad: 1, next: "delta"},
+		{name: "with no re", launch: []messageFile{agree, withRe(pass("alpha"), "")}, bad: 1, next: "delta"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -685,7 +718,7 @@ func TestPassTakesEffectOnlyFromOneStanceToOneEligibleMember(t *testing.T) {
 				}
 			}
 			if tc.next == "delta" && tc.launch[0].Kind == kindPass {
-				want = append([]errorFact{fact("charlie", classNoStance, 0)}, want...)
+				want = append([]errorFact{fact("charlie", classNoStance, first(msgs, "bravo", kindFinding).Seq)}, want...)
 			}
 			wantErrors(t, msgs, want...)
 			a, d := h.callIndex("alpha", promptDiscussion), h.callIndex("delta", promptDiscussion)
@@ -740,7 +773,7 @@ func TestTimedOutFinderHandsTheFixToTheSeatAndASecondMissStops(t *testing.T) {
 			if res.err == nil || res.err.Error() != classNoFix || res.out.outcome() != "error" {
 				t.Fatalf("%v\n%s", res.err, res.out)
 			}
-			if !strings.Contains(res.stderr, eventLine("error", "class", "no fix", "member", "alpha")) || !slices.Contains(facts(msgs), fact("alpha", classNoFix, 0)) {
+			if !strings.Contains(res.stderr, eventLine("error", "class", "no fix", "member", "alpha", "seq", f.Seq)) || !slices.Contains(facts(msgs), fact("alpha", classNoFix, f.Seq)) {
 				t.Fatalf("no fix not reported\n%s", res.out)
 			}
 			if c, _ := h.chat(name); c.Status != "open" {
@@ -859,11 +892,12 @@ func TestStallLaunchWithNoSingleDecisionStopsWithTheChatOpen(t *testing.T) {
 			if res.err == nil || res.err.Error() != classNoDecision || !res.out.endedBy(stopProtocol) {
 				t.Fatalf("%v\n%s", res.err, res.out)
 			}
-			if !strings.Contains(res.stderr, eventLine("error", "class", classNoDecision, "member", "alpha")) {
+			msgs := h.messages(name)
+			f := first(msgs, "bravo", kindFinding)
+			if !strings.Contains(res.stderr, eventLine("error", "class", classNoDecision, "member", "alpha", "seq", f.Seq)) {
 				t.Fatalf("stderr\n%s", res.stderr)
 			}
-			msgs := h.messages(name)
-			wantErrors(t, msgs, fact("alpha", classNoDecision, 0), protocolStopOn(t, msgs, fact("alpha", classNoDecision, 0)))
+			wantErrors(t, msgs, fact("alpha", classNoDecision, f.Seq), protocolStopOn(t, msgs, fact("alpha", classNoDecision, f.Seq)))
 			if c, _ := h.chat(name); c.Status != "open" || len(h.recordsOf(name).halts) != 0 {
 				t.Fatalf("status %s", c.Status)
 			}
@@ -883,13 +917,17 @@ func TestStallAndReportPromptsListEveryAskOfTheDiscussion(t *testing.T) {
 	if !errors.Is(res.err, ErrUnresolved) {
 		t.Fatalf("%v\n%s", res.err, res.out)
 	}
-	ask := "ask: " + seqOf(first(h.messages(name), "alpha", kindAsk)) + "\n"
+	msgs := h.messages(name)
+	f, a := first(msgs, "bravo", kindFinding), first(msgs, "alpha", kindAsk)
+	ask := "- " + mention(a) + "\n"
+	// The stall and report reads take each ask as a root, because an ask's re may lie outside the thread.
 	stalls := h.launchesWith("alpha", promptStall)
-	if len(stalls) != 2 || strings.Contains(stalls[0].Stdin, "ask: ") || !strings.Contains(stalls[1].Stdin, ask) {
+	if len(stalls) != 2 || strings.Contains(stalls[0].Stdin, "ask") || !strings.Contains(stalls[1].Stdin, ask) ||
+		!strings.Contains(stalls[0].Stdin, threadRead(name, f)) || !strings.Contains(stalls[1].Stdin, threadRead(name, f, a)) {
 		t.Fatalf("stall prompts %+v", stalls)
 	}
-	if !strings.Contains(h.launchesWith("alpha", promptReport)[0].Stdin, ask) {
-		t.Fatal("report prompt has no ask")
+	if report := h.launchesWith("alpha", promptReport)[0].Stdin; !strings.Contains(report, ask) || !strings.Contains(report, threadRead(name, f, a)) {
+		t.Fatalf("report prompt %s", report)
 	}
 }
 
@@ -898,14 +936,15 @@ func TestReportLaunchWithNoDoneStopsWithTheChatOpen(t *testing.T) {
 	cfg := stalled(h, abcRoster...)
 	h.script("alpha", on(promptStall, says(kindDeadlock, "alpha", "bravo", "charlie", "owner")), on(promptReport))
 	res, name := h.play(cfg)
-	if res.err == nil || res.err.Error() != classNoReport || !strings.Contains(res.stderr, eventLine("error", "class", "no report", "member", "alpha")) {
+	msgs := h.messages(name)
+	f := first(msgs, "bravo", kindFinding)
+	if res.err == nil || res.err.Error() != classNoReport || !strings.Contains(res.stderr, eventLine("error", "class", "no report", "member", "alpha", "seq", f.Seq)) {
 		t.Fatalf("%v\n%s", res.err, res.out)
 	}
 	if c, _ := h.chat(name); c.Status != "open" {
 		t.Fatalf("status %s", c.Status)
 	}
-	msgs := h.messages(name)
-	wantErrors(t, msgs, fact("alpha", classNoReport, 0), protocolStopOn(t, msgs, fact("alpha", classNoReport, 0)))
+	wantErrors(t, msgs, fact("alpha", classNoReport, f.Seq), protocolStopOn(t, msgs, fact("alpha", classNoReport, f.Seq)))
 }
 
 func TestFindingOutsideARunningSetIsReportedAndOpensNothing(t *testing.T) {
@@ -915,7 +954,8 @@ func TestFindingOutsideARunningSetIsReportedAndOpensNothing(t *testing.T) {
 		on(promptFollow, says(kindDone, "owner")),
 	)
 	h.script("bravo", on(promptTurn, says(kindSay, "alpha")))
-	h.script("charlie", on(promptBoot, says(kindFinding, abcRoster...)))
+	// The instructions, alpha's finding, and alpha's turn are seqs 1 to 3, so charlie's finding names the turn.
+	h.script("charlie", on(promptBoot, withRe(says(kindFinding, abcRoster...), "3")))
 	// charlie sends after alpha's turn exists and before bravo ends the set, so its finding lies in a set it is not a recipient of.
 	h.hold("charlie")
 	h.hold("bravo")
@@ -936,7 +976,7 @@ func TestFindingOutsideARunningSetIsReportedAndOpensNothing(t *testing.T) {
 	}
 	msgs := h.messages(name)
 	none, outsider := first(msgs, "alpha", kindFinding), first(msgs, "charlie", kindFinding)
-	if outsider.Seq < first(msgs, "alpha", kindTurn).Seq {
+	if turn := first(msgs, "alpha", kindTurn); outsider.Seq < turn.Seq || reOf(outsider) != turn.Seq {
 		t.Fatalf("charlie's finding came before the turn: %+v", msgs)
 	}
 	wantErrors(t, msgs, fact("alpha", classBadFinding, none.Seq), fact("charlie", classBadFinding, outsider.Seq))
@@ -967,7 +1007,7 @@ func (h *harness) keptMembers(roster ...string) {
 // reviewed stores alpha's review turn to bravo and charlie, bravo's finding, and both answers.
 func (h *harness) reviewed() (turn, finding client.Message) {
 	turn = h.send("kept", "alpha", kindTurn, "review", []string{"bravo", "charlie"}, parallel)
-	finding = h.send("kept", "bravo", kindFinding, "foo", abcRoster)
+	finding = h.sendRe("kept", "bravo", kindFinding, "foo", abcRoster, turn.Seq)
 	h.send("kept", "bravo", kindSay, "found one", []string{"alpha"})
 	h.send("kept", "charlie", kindSay, "clean", []string{"alpha"})
 	return turn, finding
@@ -1066,7 +1106,7 @@ func TestContinueMidDiscussionRestartsTheOpenFindingAndItsFollowUp(t *testing.T)
 	h.keptMembers(abcRoster...)
 	turn, f := h.reviewed()
 	h.closed(turn, f)
-	h.send("kept", "charlie", kindAgree, "yes", abcRoster)
+	h.sendRe("kept", "charlie", kindAgree, "yes", abcRoster, f.Seq)
 	// A turn posted in a stall launch is stored before the discussions end, so it is not the follow-up.
 	h.send("kept", "alpha", kindTurn, "later", []string{"charlie"}, serial)
 	finishes(h)
@@ -1074,17 +1114,11 @@ func TestContinueMidDiscussionRestartsTheOpenFindingAndItsFollowUp(t *testing.T)
 	if res.err != nil || res.out.outcome() != "done" {
 		t.Fatalf("%v\n%s", res.err, res.out)
 	}
-	disc := h.launchesWith("charlie", promptDiscussion)
-	if len(disc) != 1 || !strings.Contains(disc[0].Stdin, "This discussion restarted.") {
+	// The agree stored before the restart is discounted by run's restarted, which every launch of the discussion names.
+	if disc := h.launchesWith("charlie", promptDiscussion); len(disc) != 1 || len(h.launchesWith("alpha", promptDiscussion)) != 1 {
 		t.Fatalf("charlie discussion %+v", disc)
 	}
-	// The agree stored before the restart lies at or before start, so the prompt marks it as history.
-	if old := first(h.messages("kept"), "charlie", kindAgree); promptStart(t, disc[0].Stdin) < old.Seq {
-		t.Fatalf("start %d is before the old agree %d", promptStart(t, disc[0].Stdin), old.Seq)
-	}
-	if !strings.Contains(h.launchesWith("alpha", promptDiscussion)[0].Stdin, "This discussion restarted.") {
-		t.Fatal("a later launch of the restarted discussion does not say so")
-	}
+	h.wantRestarted(first(h.messages("kept"), fromRun, kindRestarted))
 	if len(h.recordsOf("kept").sets) != 1 || len(h.launchesWith("alpha", promptFollow)) != 1 {
 		t.Fatalf("calls %+v", h.calls())
 	}
@@ -1158,7 +1192,7 @@ func TestSettleAndHaltNameOnlyAKeptFindingOfAGroupedSet(t *testing.T) {
 			h.review("alpha", "bravo", "charlie")
 			h.script("bravo", on(promptTurn, says(kindFinding, abcRoster...), says(kindFinding, abcRoster...), says(kindSay, "alpha")))
 			h.script("charlie", on(promptTurn, says(kindSay, "alpha")))
-			h.script("alpha", on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "report", Attributes: oneGroup}))
+			h.script("alpha", on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "report", Attributes: oneGroup, Re: "$re"}))
 			cfg := h.team("alpha", abcRoster...)
 			if halt {
 				h.script("charlie", on(promptDiscussion, says(kindObject, abcRoster...)))
@@ -1193,7 +1227,7 @@ func TestSettleAndHaltNameOnlyAKeptFindingOfAGroupedSet(t *testing.T) {
 			if slices.Compare(named, []int64{kept.Seq}) != 0 {
 				t.Fatalf("settles %+v halts %+v name more than the kept finding %d", recs.settles, recs.halts, kept.Seq)
 			}
-			if len(h.launchesWith("charlie", "finding: "+seqOf(dup)+"\n")) != 0 {
+			if len(h.launchesWith("charlie", launchFor(promptDiscussion, dup))) != 0 {
 				t.Fatal("a dropped finding was discussed")
 			}
 			wantAnnounced(t, msgs, recs)
@@ -1451,7 +1485,8 @@ func TestContinueAfterAHaltRecordReportsAgainAndNothingElse(t *testing.T) {
 		t.Fatalf("calls %+v", h.calls())
 	}
 	report := h.launchesWith("alpha", promptReport)[0].Stdin
-	if !strings.Contains(report, "The discussion state before the restart is in the transcript.") || !strings.Contains(report, "ask: "+seqOf(ask)+"\n") {
+	if !strings.Contains(report, "The discussion before the run was continued is in the thread.") || !strings.Contains(report, "- "+mention(ask)+"\n") ||
+		!strings.Contains(report, threadRead("kept", f, ask)) {
 		t.Fatalf("report prompt\n%s", report)
 	}
 }
@@ -1461,7 +1496,7 @@ func TestRejectedMemberDeadlockBeforeARestartDoesNotEndTheRun(t *testing.T) {
 	h.keptMembers(abcRoster...)
 	turn, f := h.reviewed()
 	h.closed(turn, f)
-	dl := h.send("kept", "charlie", kindDeadlock, "stop", []string{"alpha", "bravo", "charlie", "owner"})
+	dl := h.sendRe("kept", "charlie", kindDeadlock, "stop", []string{"alpha", "bravo", "charlie", "owner"}, f.Seq)
 	h.storedErr("charlie", classBadDeadlock, dl.Seq, "random")
 	finishes(h)
 	res := h.playKept()
@@ -1478,8 +1513,8 @@ func TestRejectedMemberDeadlockBeforeARestartDoesNotEndTheRun(t *testing.T) {
 func TestContinueReportsABadFindingNoEarlierRunReported(t *testing.T) {
 	h := newHarness(t)
 	h.keptMembers(abcRoster...)
-	h.send("kept", "alpha", kindTurn, "review", []string{"bravo"}, parallel)
-	bad := h.send("kept", "charlie", kindFinding, "not mine", abcRoster)
+	review := h.send("kept", "alpha", kindTurn, "review", []string{"bravo"}, parallel)
+	bad := h.sendRe("kept", "charlie", kindFinding, "not mine", abcRoster, review.Seq)
 	h.send("kept", "bravo", kindSay, "clean", []string{"alpha"})
 	h.script("alpha", on(promptFollow, says(kindDone, "owner")))
 	res := h.playKept()
@@ -1762,7 +1797,7 @@ func TestSeatAggregateDropsADuplicateFindingBeforeDiscussion(t *testing.T) {
 	h.review("alpha", "alpha", "bravo", "charlie")
 	h.script("alpha",
 		on(promptTurn, says(kindSay, "alpha")),
-		on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "report", Attributes: oneGroup}),
+		on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "report", Attributes: oneGroup, Re: "$re"}),
 		on(promptDiscussion, says(kindAgree, abcRoster...)),
 		on(promptFollow, says(kindDone, "owner")),
 	)
@@ -1791,7 +1826,6 @@ func TestSeatAggregateDropsADuplicateFindingBeforeDiscussion(t *testing.T) {
 		recs.groupings[0].After < first(msgs, "alpha", kindAggregate).Seq || recs.groupings[0].After < recs.sets[0].After {
 		t.Fatalf("groupings %+v sets %+v", recs.groupings, recs.sets)
 	}
-	issues := recs.groupings[0]
 	settled := ofKind(msgs, kindSettled)
 	if len(settled) != 1 || settled[0].Body != settledBy(kept, kindFinding, kept.From) || len(ofKind(msgs, kindFixed)) != 1 {
 		t.Fatalf("settled %+v", settled)
@@ -1800,15 +1834,16 @@ func TestSeatAggregateDropsADuplicateFindingBeforeDiscussion(t *testing.T) {
 		t.Fatalf("a dropped finding was settled or fixed: %+v", recs)
 	}
 	wantAnnounced(t, msgs, recs)
-	if a := h.launchesWith("alpha", promptAggregate); len(a) != 1 || !strings.Contains(a[0].Stdin, "findings: "+seqOf(kept)+" "+seqOf(dup)+"\n") {
+	if a := h.launchesWith("alpha", promptAggregate); len(a) != 1 || !strings.Contains(a[0].Stdin, aggregateList(kept, dup)) || !strings.Contains(a[0].Stdin, threadRead(name, turn)) {
 		t.Fatalf("aggregate launches %+v", a)
 	}
+	// A dropped duplicate is named in its kept finding's discussion and read as a root of its thread.
 	for _, c := range h.launchesWith("alpha", promptDiscussion) {
-		if !strings.Contains(c.Stdin, "duplicates: "+seqOf(dup)+"\n") || promptStart(t, c.Stdin) != issues.After {
+		if !strings.Contains(c.Stdin, "as the same issue. A proposal covers every location they name:\n- "+mention(dup)+"\n") || !strings.Contains(c.Stdin, threadRead(name, kept, dup)) {
 			t.Fatalf("discussion prompt %q", c.Stdin)
 		}
 	}
-	if f := h.launchesWith("alpha", promptFollow); len(f) != 1 || !strings.Contains(f[0].Stdin, "no reply: none\ndropped: "+seqOf(dup)+"\n") {
+	if f := h.launchesWith("alpha", promptFollow); len(f) != 1 || !strings.Contains(f[0].Stdin, "no reply: none\nDropped duplicates:\n- "+titled(dup)+"\n") {
 		t.Fatalf("follow-up %+v", f)
 	}
 	if !strings.Contains(res.stderr, eventLine("issue", "seq", kept.Seq, "dropped", seqOf(dup))) {
@@ -1825,12 +1860,13 @@ func TestGroupingDropsComeOnlyFromAnAcceptedAggregate(t *testing.T) {
 		atSeq bool
 	}{
 		{"no aggregate", on(promptAggregate), classNoAggregate, false},
-		{"bad aggregate", on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "report", Attributes: []client.Attribute{{Key: attrGroup, Value: "999"}}}), classBadAggregate, true},
-		{"aggregate without group", on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "4 5"}), classBadAggregate, true},
+		{"bad aggregate", on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "report", Attributes: []client.Attribute{{Key: attrGroup, Value: "999"}}, Re: "$re"}), classBadAggregate, true},
+		{"aggregate without group", on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "4 5", Re: "$re"}), classBadAggregate, true},
+		{"aggregate with no re", on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "report", Attributes: oneGroup}), classBadAggregate, true},
 		{"aggregate with a wrong re", on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "report", Attributes: oneGroup, Re: "1"}), classBadAggregate, true},
 		{"two aggregates", on(promptAggregate,
-			messageFile{Kind: kindAggregate, To: abcRoster, Body: "report", Attributes: oneGroup},
-			messageFile{Kind: kindAggregate, To: abcRoster, Body: "report", Attributes: oneGroup},
+			messageFile{Kind: kindAggregate, To: abcRoster, Body: "report", Attributes: oneGroup, Re: "$re"},
+			messageFile{Kind: kindAggregate, To: abcRoster, Body: "report", Attributes: oneGroup, Re: "$re"},
 		), classBadAggregate, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1870,8 +1906,8 @@ func TestGroupingDropsComeOnlyFromAnAcceptedAggregate(t *testing.T) {
 			if settled := ofKind(msgs, kindSettled); len(settled) != 2 {
 				t.Fatalf("settled %+v", settled)
 			}
-			// Each aggregate the seat stored is reported on its own seq. A missing aggregate is reported once with no seq.
-			want := []errorFact{fact("alpha", tc.class, 0)}
+			// Each aggregate the seat stored is reported on its own seq. A missing aggregate is reported once on the set's turn.
+			want := []errorFact{fact("alpha", tc.class, turn.Seq)}
 			if tc.atSeq {
 				want = nil
 				for _, a := range ofKind(msgs, kindAggregate) {
@@ -1887,19 +1923,19 @@ func TestContinueAfterASetRecordWithoutAGroupingAggregatesAgain(t *testing.T) {
 	h := newHarness(t)
 	h.keptMembers(abcRoster...)
 	turn := h.send("kept", "alpha", kindTurn, "review", []string{"bravo", "charlie"}, parallel)
-	kept := h.send("kept", "bravo", kindFinding, "foo", abcRoster)
-	dup := h.send("kept", "charlie", kindFinding, "foo again", abcRoster)
+	kept := h.sendRe("kept", "bravo", kindFinding, "foo", abcRoster, turn.Seq)
+	dup := h.sendRe("kept", "charlie", kindFinding, "foo again", abcRoster, turn.Seq)
 	h.send("kept", "bravo", kindSay, "found one", []string{"alpha"})
 	h.send("kept", "charlie", kindSay, "found one", []string{"alpha"})
 	h.closed(turn, kept, dup)
-	h.script("alpha", on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "report", Attributes: oneGroup}))
+	h.script("alpha", on(promptAggregate, messageFile{Kind: kindAggregate, To: abcRoster, Body: "report", Attributes: oneGroup, Re: "$re"}))
 	finishes(h)
 	res := h.playKept()
 	if res.err != nil || res.out.outcome() != "done" {
 		t.Fatalf("%v\n%s", res.err, res.out)
 	}
 	msgs := h.messages("kept")
-	if a := h.launchesWith("alpha", promptAggregate); len(a) != 1 || !strings.Contains(a[0].Stdin, "findings: "+seqOf(kept)+" "+seqOf(dup)+"\n") {
+	if a := h.launchesWith("alpha", promptAggregate); len(a) != 1 || !strings.Contains(a[0].Stdin, aggregateList(kept, dup)) {
 		t.Fatalf("aggregate launches %+v", a)
 	}
 	if g := h.recordsOf("kept").groupings; len(g) != 1 || !slices.Equal(g[0].Drops, []client.Drop{{Finding: dup.Seq, Kept: kept.Seq}}) {

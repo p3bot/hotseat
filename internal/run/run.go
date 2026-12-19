@@ -46,6 +46,8 @@ const (
 	kindAggregate = "aggregate"
 	// kindSettled is run's announcement of a settle to owner. Nothing reads it as state.
 	kindSettled = "settled"
+	// kindRestarted is run's notice to the roster that a continuation restarted a discussion. Nothing reads it.
+	kindRestarted = "restarted"
 
 	roleMember = "hotseat/member"
 	contextBus = "hotseat/bus"

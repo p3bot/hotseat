@@ -107,7 +107,7 @@ func ReadStatus(ctx context.Context, address, token, chat string) (Status, error
 	if err != nil {
 		return Status{}, err
 	}
-	msgs, _, err := readAll(ctx, call, chat, 0, nil)
+	msgs, _, err := readAll(ctx, call, client.ReadRequest{Chat: chat})
 	if err != nil {
 		return Status{}, err
 	}

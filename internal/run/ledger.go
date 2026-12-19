@@ -403,8 +403,8 @@ func (l ledger) setEnd(turn client.Message) int64 {
 }
 
 // valid reports whether a finding opened a discussion. A closed set's findings are its set record's. An open set
-// takes a finding whose sender is a recipient and that is not inside another set's discussions. A finding with re
-// belongs only to the open set its re names. One with no re that lies in several windows belongs to the first.
+// takes a finding whose sender is a recipient, whose re names the set's turn, and that is not inside another set's
+// discussions.
 func (l ledger) valid(finding int64) bool {
 	_, ok := l.owners[finding]
 	return ok
@@ -518,7 +518,7 @@ func (l ledger) fixOf(finding int64) (int64, bool) {
 }
 
 // creditable is the first fixed stored after the finding's settle, with re naming the finding, from the finder,
-// the seat, or the seat's backup. A fixed with no re is credited only inside the fix launch that sent it.
+// the seat, or the seat's backup.
 func (l ledger) creditable(finding int64) (int64, bool) {
 	s, ok := l.settled[finding]
 	if !ok {
@@ -526,7 +526,7 @@ func (l ledger) creditable(finding int64) (int64, bool) {
 	}
 	finder := l.sender(finding)
 	for _, m := range l.msgs {
-		if m.Kind != kindFixed || m.Seq <= s.After || m.Re == nil || *m.Re != finding {
+		if m.Kind != kindFixed || m.Seq <= s.After || !concerns(m, finding) {
 			continue
 		}
 		if m.From == finder || slices.Contains(l.fixers, m.From) {

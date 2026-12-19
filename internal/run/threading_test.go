@@ -48,7 +48,7 @@ func reCommand(kind string, re int64) string {
 	return "--kind " + kind + " --re " + seqText(re) + ","
 }
 
-func TestFindingWithReBelongsOnlyToTheOpenSetItNames(t *testing.T) {
+func TestFindingBelongsOnlyToTheOpenSetItsReNames(t *testing.T) {
 	l := ledgerOf(tx(
 		with(msg("a", kindTurn, "first", "b"), parallel),               // 1
 		withSeqRe(msg("b", kindFinding, "names its turn", abc...), 1),  // 2
@@ -56,7 +56,7 @@ func TestFindingWithReBelongsOnlyToTheOpenSetItNames(t *testing.T) {
 		msg("b", kindFinding, "no re in the window", abc...),           // 4
 		withSeqRe(msg("c", kindFinding, "not a recipient", abc...), 1), // 5
 	), records{})
-	if got := seqs(l.findingsOf(1)); slices.Compare(got, []int64{2, 4}) != 0 {
+	if got := seqs(l.findingsOf(1)); slices.Compare(got, []int64{2}) != 0 {
 		t.Fatalf("set findings %v", got)
 	}
 	// A set has closed once it has a set record.
@@ -68,7 +68,7 @@ func TestFindingWithReBelongsOnlyToTheOpenSetItNames(t *testing.T) {
 		withSeqRe(msg("b", kindFinding, "names the open set", abc...), 3),   // 5
 		msg("b", kindFinding, "no re", abc...),                              // 6
 	), records{sets: []client.Set{setRec(1, 2)}})
-	if closed.valid(4) || slices.Compare(seqs(closed.findingsOf(3)), []int64{5, 6}) != 0 {
+	if closed.valid(4) || closed.valid(6) || slices.Compare(seqs(closed.findingsOf(3)), []int64{5}) != 0 {
 		t.Fatalf("closed set took a finding: %v %v", closed.valid(4), seqs(closed.findingsOf(3)))
 	}
 }
@@ -171,14 +171,14 @@ func TestEveryPromptGivesTheExactReAndACorrectReChangesNothing(t *testing.T) {
 	}
 }
 
-func TestFindingWithAReOtherThanItsTurnIsReportedOnceAndOpensNothing(t *testing.T) {
+func TestFindingWithoutItsTurnAsReIsReportedOnceAndOpensNothing(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		re    string
 		opens bool
 	}{
 		{"re names the turn", "$re", true},
-		{"no re inside the window", "", true},
+		{"no re inside the window", "", false},
 		{"re names another message", "1", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -327,49 +327,58 @@ func TestStallPromptGivesTheFindingAndAnExtendNamingItRefreshes(t *testing.T) {
 	wantErrors(t, msgs)
 }
 
-func TestExtendWithAWrongReRefreshesNobodyAndTheDiscussionContinues(t *testing.T) {
-	h := newHarness(t)
-	cfg := stalled(h, abcRoster...)
-	h.script("alpha",
-		on(promptStall, withRe(says(kindExtend, "charlie"), "1")),
-		on(promptStall, withRe(says(kindExtend, "charlie"), "$re")),
-		on(promptFollow, says(kindDone, "owner")),
-	)
-	h.script("charlie", on(promptDiscussion, says(kindAgree, abcRoster...)))
-	h.script("bravo", on(promptFix, says(kindFixed, abcRoster...)))
-	res, name := h.play(cfg)
-	if res.err != nil || res.out.outcome() != "done" {
-		t.Fatalf("%v\n%s", res.err, res.out)
-	}
-	msgs := h.messages(name)
-	ext := ofKind(msgs, kindExtend)
-	if len(ext) != 2 || len(h.launchesWith("alpha", promptStall)) != 2 || strings.Count(res.stderr, " event=extend ") != 1 {
-		t.Fatalf("extends %+v\n%s", ext, res.out)
-	}
-	wantErrors(t, msgs, fact("alpha", classBadExtend, ext[0].Seq))
-	if !strings.Contains(res.stderr, eventLine("error", "class", "bad extend", "member", "alpha", "seq", seqOf(ext[0]))) {
-		t.Fatalf("out\n%s", res.out)
-	}
-}
-
-func TestDeadlockWithAWrongReIsBadThenNoDecisionAndWritesNoHalt(t *testing.T) {
-	h := newHarness(t)
-	cfg := stalled(h, abcRoster...)
-	h.script("alpha", on(promptStall, withRe(says(kindDeadlock, "alpha", "bravo", "charlie", "owner"), "1")))
-	res, name := h.play(cfg)
-	if res.err == nil || res.err.Error() != classNoDecision || !res.out.endedBy(stopProtocol) || !strings.Contains(res.stderr, eventLine("error", "class", classNoDecision, "member", "alpha")) {
-		t.Fatalf("%v\n%s", res.err, res.out)
-	}
-	msgs := h.messages(name)
-	wantErrors(t, msgs, fact("alpha", classBadDeadlock, first(msgs, "alpha", kindDeadlock).Seq), fact("alpha", classNoDecision, 0),
-		protocolStopOn(t, msgs, fact("alpha", classNoDecision, 0)))
-	if c, _ := h.chat(name); c.Status != "open" || len(h.recordsOf(name).halts) != 0 || len(h.launchesWith("alpha", promptReport)) != 0 {
-		t.Fatalf("status %s msgs %+v", c.Status, msgs)
+func TestExtendWithAWrongOrMissingReRefreshesNobodyAndTheDiscussionContinues(t *testing.T) {
+	for _, re := range []string{"1", ""} {
+		t.Run("re "+re, func(t *testing.T) {
+			h := newHarness(t)
+			cfg := stalled(h, abcRoster...)
+			h.script("alpha",
+				on(promptStall, withRe(says(kindExtend, "charlie"), re)),
+				on(promptStall, withRe(says(kindExtend, "charlie"), "$re")),
+				on(promptFollow, says(kindDone, "owner")),
+			)
+			h.script("charlie", on(promptDiscussion, says(kindAgree, abcRoster...)))
+			h.script("bravo", on(promptFix, says(kindFixed, abcRoster...)))
+			res, name := h.play(cfg)
+			if res.err != nil || res.out.outcome() != "done" {
+				t.Fatalf("%v\n%s", res.err, res.out)
+			}
+			msgs := h.messages(name)
+			ext := ofKind(msgs, kindExtend)
+			if len(ext) != 2 || len(h.launchesWith("alpha", promptStall)) != 2 || strings.Count(res.stderr, " event=extend ") != 1 {
+				t.Fatalf("extends %+v\n%s", ext, res.out)
+			}
+			wantErrors(t, msgs, fact("alpha", classBadExtend, ext[0].Seq))
+			if !strings.Contains(res.stderr, eventLine("error", "class", "bad extend", "member", "alpha", "seq", seqOf(ext[0]))) {
+				t.Fatalf("out\n%s", res.out)
+			}
+		})
 	}
 }
 
-func TestFixedWithAWrongReDoesNotCountAndTheFixIsHandedOff(t *testing.T) {
-	for _, seatRe := range []string{"$re", "1"} {
+func TestDeadlockWithAWrongOrMissingReIsBadThenNoDecisionAndWritesNoHalt(t *testing.T) {
+	for _, re := range []string{"1", ""} {
+		t.Run("re "+re, func(t *testing.T) {
+			h := newHarness(t)
+			cfg := stalled(h, abcRoster...)
+			h.script("alpha", on(promptStall, withRe(says(kindDeadlock, "alpha", "bravo", "charlie", "owner"), re)))
+			res, name := h.play(cfg)
+			msgs := h.messages(name)
+			f := first(msgs, "bravo", kindFinding)
+			if res.err == nil || res.err.Error() != classNoDecision || !res.out.endedBy(stopProtocol) || !strings.Contains(res.stderr, eventLine("error", "class", classNoDecision, "member", "alpha", "seq", f.Seq)) {
+				t.Fatalf("%v\n%s", res.err, res.out)
+			}
+			wantErrors(t, msgs, fact("alpha", classBadDeadlock, first(msgs, "alpha", kindDeadlock).Seq), fact("alpha", classNoDecision, f.Seq),
+				protocolStopOn(t, msgs, fact("alpha", classNoDecision, f.Seq)))
+			if c, _ := h.chat(name); c.Status != "open" || len(h.recordsOf(name).halts) != 0 || len(h.launchesWith("alpha", promptReport)) != 0 {
+				t.Fatalf("status %s msgs %+v", c.Status, msgs)
+			}
+		})
+	}
+}
+
+func TestFixedWithAWrongOrMissingReDoesNotCountAndTheFixIsHandedOff(t *testing.T) {
+	for _, seatRe := range []string{"$re", "1", ""} {
 		t.Run("seat re "+seatRe, func(t *testing.T) {
 			h := newHarness(t)
 			bravoFinds(h, abcRoster...)
@@ -394,7 +403,7 @@ func TestFixedWithAWrongReDoesNotCountAndTheFixIsHandedOff(t *testing.T) {
 				t.Fatalf("%v\n%s", res.err, res.out)
 			}
 			// Neither wrong fixed is named by an error. Only the handoff's miss is.
-			wantErrors(t, msgs, fact("alpha", classNoFix, 0), protocolStopOn(t, msgs, fact("alpha", classNoFix, 0)))
+			wantErrors(t, msgs, fact("alpha", classNoFix, f.Seq), protocolStopOn(t, msgs, fact("alpha", classNoFix, f.Seq)))
 		})
 	}
 }
@@ -458,8 +467,8 @@ func TestContinueKeepsAStoredFactErrorWhateverItsWordsAndStoresNoSecondCopy(t *t
 			return fact("zulu", classBadTurn, turn.Seq), "bad turn/zulu/" + seqOf(turn)
 		}, outcomeDone},
 		{"bad finding", func(h *harness) (errorFact, string) {
-			h.send("kept", "alpha", kindTurn, "review", []string{"bravo"}, parallel)
-			bad := h.send("kept", "charlie", kindFinding, "not mine", abcRoster)
+			review := h.send("kept", "alpha", kindTurn, "review", []string{"bravo"}, parallel)
+			bad := h.sendRe("kept", "charlie", kindFinding, "not mine", abcRoster, review.Seq)
 			h.send("kept", "bravo", kindSay, "clean", []string{"alpha"})
 			return fact("charlie", classBadFinding, bad.Seq), "bad finding/charlie/" + seqOf(bad)
 		}, outcomeDone},
@@ -511,8 +520,8 @@ func TestRefusedDerivedErrorStopsTheRun(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
 			h.keptMembers(abcRoster...)
-			h.send("kept", "alpha", kindTurn, "review", []string{"bravo"}, parallel)
-			bad := h.send("kept", "charlie", kindFinding, "not mine", abcRoster)
+			review := h.send("kept", "alpha", kindTurn, "review", []string{"bravo"}, parallel)
+			bad := h.sendRe("kept", "charlie", kindFinding, "not mine", abcRoster, review.Seq)
 			h.send("kept", "bravo", kindSay, "clean", []string{"alpha"})
 			f, re := fact("charlie", classBadFinding, bad.Seq), bad.Seq
 			req := client.SendRequest{

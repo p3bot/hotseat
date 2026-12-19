@@ -43,11 +43,13 @@ func TestAttendPrintsOwnerAskErrorAndDone(t *testing.T) {
 
 	sendAs(t, ctx, addr, "job", "alpha", "say", []string{"owner"}, "side-remark", "say-1")
 	sendAs(t, ctx, addr, "job", "alpha", "done", []string{"bob"}, "not-for-owner", "done-bob")
+	// run's restarted is speech for a reader of the chat, not a call on the owner.
+	sendAs(t, ctx, addr, "job", "run", "restarted", []string{"owner", "alpha"}, "discussion-restarted", "restarted-1")
 	ask := sendAs(t, ctx, addr, "job", "alpha", "ask", []string{"owner", "bravo"}, "need a decision", "ask-1")
 
 	proc := startAttend(t, "chat", "attend", "job", "--address", addr)
 	got := proc.waitFor(t, "need a decision")
-	if strings.Contains(got, "side-remark") || strings.Contains(got, "not-for-owner") || strings.Contains(got, "kind: say") || strings.Contains(got, "kind: done") {
+	if strings.Contains(got, "side-remark") || strings.Contains(got, "not-for-owner") || strings.Contains(got, "discussion-restarted") || strings.Contains(got, "kind: say") || strings.Contains(got, "kind: done") {
 		t.Fatalf("printed the span\n%s", got)
 	}
 	if !strings.Contains(got, "kind: ask\n") || !strings.Contains(got, "from: alpha\n") || !strings.Contains(got, "name: job\n") || strings.Contains(got, "status:") {
@@ -93,7 +95,7 @@ func TestAttendPrintsOwnerAskErrorAndDone(t *testing.T) {
 		t.Fatalf("members before %+v after %+v", before, after)
 	}
 	msgs := transcript(t, ctx, addr, "job")
-	if len(msgs) != 6 {
+	if len(msgs) != 7 {
 		t.Fatalf("transcript %d", len(msgs))
 	}
 }

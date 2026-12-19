@@ -59,7 +59,19 @@ func (h *harness) keptChatAs(roster []client.RosterEntry, permission string) {
 	if res.Outcome != bus.OutcomeOK {
 		h.t.Fatal(res.Reason)
 	}
-	h.send("kept", "owner", kindInstructions, "Review\n\nseat: alpha\n", client.RosterNames(roster))
+	h.instructed("kept", "alpha", client.RosterNames(roster)...)
+}
+
+// instructed stores chat's instructions for seat to names under run's transaction id, as an earlier run did, so a
+// continuation stores none.
+func (h *harness) instructed(chat, seat string, names ...string) {
+	h.t.Helper()
+	res := h.do("send", client.SendRequest{
+		Chat: chat, From: fromOwner, To: names, Body: "Review\n\nseat: " + seat + "\n", TxID: txInstructions, Kind: kindInstructions,
+	})
+	if res.Outcome != bus.OutcomeOK {
+		h.t.Fatalf("send instructions: %s", res.Reason)
+	}
 }
 
 func (h *harness) continueKept() runArgs {

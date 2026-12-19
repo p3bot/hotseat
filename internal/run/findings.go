@@ -42,7 +42,7 @@ func (w window) of(kinds ...string) []client.Message {
 	return out
 }
 
-// fixed is the first fixed in the window whose re is absent or names finding. Any other fixed is not counted.
+// fixed is the first fixed in the window whose re names finding. Any other fixed is not counted.
 func (w window) fixed(finding int64) (client.Message, bool) {
 	for _, m := range w.of(kindFixed) {
 		if concerns(m, finding) {
@@ -181,10 +181,7 @@ func announcement(s client.Settle, finding, proposer string) string {
 	if !changes(s) {
 		outcome = "dismissed"
 	}
-	subject := fmt.Sprintf("finding %d", s.Finding)
-	if title := titleOf(finding); title != "" {
-		subject = fmt.Sprintf("\"%s\" (finding %d)", title, s.Finding)
-	}
+	subject := findingSubject(client.Message{Seq: s.Finding, Body: finding})
 	return fmt.Sprintf("Settled %s as proposed by %s (%s): %s.", subject, proposer, s.ProposalKind, outcome)
 }
 
@@ -455,7 +452,7 @@ func (e *engine) aggregateSet(turn client.Message, findings []client.Message) er
 	if err != nil {
 		return err
 	}
-	w, err := e.launchWindow(seat, launchAggregate, turn.Seq, e.aggregatePrompt(seat, turn, seqs))
+	w, err := e.launchWindow(seat, launchAggregate, turn.Seq, e.aggregatePrompt(seat, turn, findings))
 	if err != nil {
 		return err
 	}
@@ -480,7 +477,7 @@ func (e *engine) aggregateSet(turn client.Message, findings []client.Message) er
 			}
 		}
 	case w.started && !failed:
-		if err := e.protocolErr(seat, classNoAggregate, 0); err != nil {
+		if err := e.protocolErr(seat, classNoAggregate, turn.Seq); err != nil {
 			return err
 		}
 	}
@@ -555,7 +552,7 @@ func (e *engine) fixSettled(l ledger, f client.Message, s client.Settle) error {
 		_, err := e.writeRecord(client.FixRecord{Chat: e.name, Finding: f.Seq, Fixed: fixed})
 		return err
 	}
-	return e.fix(f.Seq, f.From, s.Proposal)
+	return e.fix(l, f.Seq, f.From, s.Proposal)
 }
 
 func (e *engine) syncDead(d *discussion) {
@@ -566,15 +563,10 @@ func (e *engine) syncDead(d *discussion) {
 	}
 }
 
-// discuss runs one finding until it settles and is fixed, or the run stops.
-func (e *engine) discuss(f client.Message, restarted bool) error {
+// discuss runs one finding until it settles and is fixed, or the run stops. A resumed discussion restarts, and run
+// notes the restart in its thread before its first launch when the thread holds an earlier stance.
+func (e *engine) discuss(f client.Message, resumed bool) error {
 	d := newDiscussion(rosterNames(e.roster), e.maxSays, f.Seq, f.From)
-	start, dups, err := e.discussionStart(f.Seq)
-	if err != nil {
-		return err
-	}
-	d.start = start
-	d.duplicates = dups
 	e.events.Info("finding", "seq", f.Seq, "from", f.From)
 	pass := ""
 	for {
@@ -595,6 +587,14 @@ func (e *engine) discuss(f client.Message, restarted bool) error {
 				speaker = next
 			}
 		}
+		if resumed {
+			resumed = false
+			restarted, err := e.noteRestart(f)
+			if err != nil {
+				return err
+			}
+			d.restarted = restarted
+		}
 		if speaker == "" {
 			more, err := e.stall(d)
 			if err != nil || !more {
@@ -602,7 +602,11 @@ func (e *engine) discuss(f client.Message, restarted bool) error {
 			}
 			continue
 		}
-		w, err := e.launchWindow(speaker, launchDiscussion, d.finding, e.discussionPrompt(speaker, d, restarted))
+		l, err := e.ledgerOn(e.child)
+		if err != nil {
+			return e.busErr(err)
+		}
+		w, err := e.launchWindow(speaker, launchDiscussion, d.finding, e.discussionPrompt(speaker, d, l))
 		if err != nil {
 			return err
 		}
@@ -623,26 +627,78 @@ func (e *engine) discuss(f client.Message, restarted bool) error {
 	}
 }
 
-// discussionStart is the seq a discussion of finding begins after: the transcript's start, raised past every message
-// a continuation treats as history. Stances at or before it do not count. It also returns the finding's dropped duplicates.
-func (e *engine) discussionStart(finding int64) (int64, []int64, error) {
-	l, err := e.ledgerOn(e.child)
-	if err != nil {
-		return 0, nil, e.busErr(err)
-	}
-	start, ok := l.discussionStart(finding)
-	if !ok {
-		start = finding
-	}
+// historyBoundary is the last seq a continuation treats as history: the later of the head when it started and each
+// leftover's recorded end. It is complete only once every leftover has exited.
+func (e *engine) historyBoundary() int64 {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	start = max(start, e.historyHead)
+	boundary := e.historyHead
 	for _, end := range e.leftoverEnds {
 		if end != math.MaxInt64 {
-			start = max(start, end)
+			boundary = max(boundary, end)
 		}
 	}
-	return start, l.duplicatesOf(finding), nil
+	return boundary
+}
+
+// noteRestart sends run's restarted into the thread of finding f when that thread holds a stance at or before the
+// history boundary, and returns its seq. It returns zero when no stance is discounted. The caller has waited for every
+// leftover. The transaction id is fixed by the finding and the boundary, so a retry stores one copy and a later
+// continuation sends its own. A stored copy that states the same finding is kept, whatever its body says.
+func (e *engine) noteRestart(f client.Message) (int64, error) {
+	boundary := e.historyBoundary()
+	stances, err := e.readThreads(e.child, []int64{f.Seq}, stanceKinds)
+	if err != nil {
+		return 0, e.busErr(err)
+	}
+	if !slices.ContainsFunc(stances, func(m client.Message) bool { return m.Seq <= boundary }) {
+		return 0, nil
+	}
+	tx := "restarted/" + seqText(f.Seq) + "/" + seqText(boundary)
+	seq, fresh, err := e.send(post{kind: kindRestarted, from: fromRun, to: rosterNames(e.roster), body: restartNotice(f), re: f.Seq, tx: tx})
+	if refusedFor(err, bus.ReasonKeyConflict) {
+		stored, ok, rerr := e.storedRestart(f.Seq, tx)
+		if rerr != nil {
+			return 0, rerr
+		}
+		if ok {
+			return stored, nil
+		}
+	}
+	if err != nil {
+		return 0, err
+	}
+	if fresh {
+		e.events.Info("restarted", "seq", f.Seq)
+	}
+	return seq, nil
+}
+
+// storedRestart returns the seq of the restarted stored under tx when run sent it about finding.
+func (e *engine) storedRestart(finding int64, tx string) (int64, bool, error) {
+	msgs, err := e.readOn(e.root, 0, []string{kindRestarted})
+	if err != nil {
+		return 0, false, err
+	}
+	for _, m := range msgs {
+		if m.TxID == tx && m.From == fromRun && concerns(m, finding) {
+			return m.Seq, true, nil
+		}
+	}
+	return 0, false, nil
+}
+
+// restartNotice is the restarted body, built only from the finding. Nothing parses it.
+func restartNotice(f client.Message) string {
+	return fmt.Sprintf("Discussion of %s restarted when the run was continued. Stances before this message do not count.", findingSubject(f))
+}
+
+// findingSubject names a finding by its title and seq, or by its seq alone when its body has no text.
+func findingSubject(f client.Message) string {
+	if title := titleOf(f.Body); title != "" {
+		return fmt.Sprintf("\"%s\" (finding %d)", title, f.Seq)
+	}
+	return fmt.Sprintf("finding %d", f.Seq)
 }
 
 // judgeTurn rules on one discussion launch and returns the member its accepted pass names.
@@ -659,7 +715,7 @@ func (e *engine) judgeTurn(d *discussion, speaker string, w window) (string, err
 		if failed {
 			break
 		}
-		if err := e.protocolErr(speaker, classNoStance, 0); err != nil {
+		if err := e.protocolErr(speaker, classNoStance, d.finding); err != nil {
 			return "", err
 		}
 	case 1:
@@ -675,7 +731,7 @@ func (e *engine) judgeTurn(d *discussion, speaker string, w window) (string, err
 		if failed {
 			break
 		}
-		if err := e.protocolErr(speaker, classExtraStance, 0); err != nil {
+		if err := e.protocolErr(speaker, classExtraStance, d.finding); err != nil {
 			return "", err
 		}
 	}
@@ -695,7 +751,7 @@ func (e *engine) judgeTurn(d *discussion, speaker string, w window) (string, err
 	case turnWindingDown:
 		return "", nil
 	case turnCapped:
-		return "", e.haltProtocol("", classTurnCap)
+		return "", e.haltRun(classTurnCap)
 	}
 	e.events.Info("pass", "to", to, "from", speaker)
 	return to, nil
@@ -721,7 +777,7 @@ func (e *engine) settle(d *discussion) error {
 	if !d.change() {
 		return nil
 	}
-	return e.fix(d.finding, d.finder, d.proposal)
+	return e.fix(l, d.finding, d.finder, d.proposal)
 }
 
 // actingSeat is the seat until it is timed-out, then the backup. Empty means nobody is eligible.
@@ -735,13 +791,13 @@ func (e *engine) actingOrStop() (string, error) {
 	if err != nil || seat != "" {
 		return seat, err
 	}
-	return "", e.haltProtocol("", classNoBackup)
+	return "", e.haltRun(classNoBackup)
 }
 
 // fix launches the finder to apply the agreed proposal and writes the fix record for the first counted fixed.
 // A launch with no fixed for the finding hands the fix to the acting seat once.
-func (e *engine) fix(finding int64, finder string, proposal int64) error {
-	w, err := e.launchWindow(finder, launchFix, finding, e.fixPrompt(finder, finding, proposal))
+func (e *engine) fix(l ledger, finding int64, finder string, proposal int64) error {
+	w, err := e.launchWindow(finder, launchFix, finding, e.fixPrompt(finder, l, finding, proposal))
 	if err == nil {
 		err = e.judgeBacklog()
 	}
@@ -758,7 +814,7 @@ func (e *engine) fix(finding int64, finder string, proposal int64) error {
 	if err != nil {
 		return err
 	}
-	w, err = e.launchWindow(seat, launchFix, finding, e.fixPrompt(seat, finding, proposal))
+	w, err = e.launchWindow(seat, launchFix, finding, e.fixPrompt(seat, l, finding, proposal))
 	if err == nil {
 		err = e.judgeBacklog()
 	}
@@ -771,7 +827,7 @@ func (e *engine) fix(finding int64, finder string, proposal int64) error {
 	if e.quiet() {
 		return e.halting()
 	}
-	return e.haltProtocol(seat, classNoFix)
+	return e.haltProtocol(seat, classNoFix, finding)
 }
 
 // fixed writes the fix record for a counted fixed and its event.
@@ -796,7 +852,7 @@ func (e *engine) stall(d *discussion) (bool, error) {
 		if err != nil {
 			return false, e.busErr(err)
 		}
-		w, err := e.launchWindow(seat, launchStall, d.finding, e.stallPrompt(seat, d, l.asksOf(d.finding)))
+		w, err := e.launchWindow(seat, launchStall, d.finding, e.stallPrompt(seat, d, l))
 		if err != nil {
 			return false, err
 		}
@@ -830,7 +886,7 @@ func (e *engine) stall(d *discussion) (bool, error) {
 				}
 				continue
 			}
-			return false, e.haltProtocol(seat, classNoDecision)
+			return false, e.haltProtocol(seat, classNoDecision, d.finding)
 		}
 		if len(deadlocks) == 1 {
 			e.events.Info("deadlock", "seq", d.finding, "from", seat)
@@ -865,7 +921,7 @@ func (e *engine) extend(d *discussion, seat string, ext client.Message) (bool, e
 	case turnWindingDown:
 		return false, nil
 	case turnCapped:
-		return false, e.haltProtocol("", classTurnCap)
+		return false, e.haltRun(classTurnCap)
 	}
 	if len(refreshed) == 0 {
 		return true, nil
@@ -906,7 +962,7 @@ func (e *engine) report(d *discussion) error {
 		if e.quiet() {
 			return e.halting()
 		}
-		return e.haltProtocol(seat, classNoReport)
+		return e.haltProtocol(seat, classNoReport, finding)
 	}
 }
 
@@ -1000,15 +1056,58 @@ func nameList(names []string) string {
 	return strings.Join(names, " ")
 }
 
-// readCommands are the two reads a protocol prompt gives: findings and stances unnamed by kind, and the rest by name.
-func (e *engine) readCommands(b *strings.Builder, name string, cursor int64) {
-	fmt.Fprintf(b, "cursor: %d\n", cursor)
-	b.WriteString("Read findings and stances with: hotseat chat read " + e.name + " --cursor " + seqText(cursor) + " --limit 200")
-	for _, k := range append([]string{kindFinding}, stanceKinds...) {
-		b.WriteString(" --kind " + k)
+// mention names m in prose: its sender, its kind, and its title, then its seq in brackets.
+func mention(m client.Message) string {
+	if title := titleOf(m.Body); title != "" {
+		return fmt.Sprintf("%s's %s \"%s\" (seq %d)", m.From, m.Kind, title, m.Seq)
 	}
-	b.WriteByte('\n')
-	fmt.Fprintf(b, "Read everything else with: hotseat chat read %s --cursor %d --limit 200 --to %s\n", e.name, cursor, name)
+	return fmt.Sprintf("%s's %s (seq %d)", m.From, m.Kind, m.Seq)
+}
+
+// titled names m by its title then its seq in brackets, or by its kind when its body has no text.
+func titled(m client.Message) string {
+	if title := titleOf(m.Body); title != "" {
+		return fmt.Sprintf("\"%s\" (seq %d)", title, m.Seq)
+	}
+	return fmt.Sprintf("%s (seq %d)", m.Kind, m.Seq)
+}
+
+// mention names the message at seq as mention does, or by its seq alone when the ledger does not hold it.
+func (l ledger) mention(seq int64) string {
+	if m, ok := l.bySeq[seq]; ok {
+		return mention(m)
+	}
+	return fmt.Sprintf("message (seq %d)", seq)
+}
+
+// titled names the message at seq as titled does, or by its seq alone when the ledger does not hold it.
+func (l ledger) titled(seq int64) string {
+	if m, ok := l.bySeq[seq]; ok {
+		return titled(m)
+	}
+	return fmt.Sprintf("message (seq %d)", seq)
+}
+
+// listNote writes label and one line for each item, or label and none.
+func listNote(b *strings.Builder, label string, items []string) {
+	if len(items) == 0 {
+		fmt.Fprintf(b, "%s: none.\n", label)
+		return
+	}
+	fmt.Fprintf(b, "%s:\n", label)
+	for _, item := range items {
+		fmt.Fprintf(b, "- %s\n", item)
+	}
+}
+
+// threadRead writes the one read a protocol prompt gives: the whole thread of each root, unnamed and unfiltered, so
+// the member sees its own messages and every reply whatever its session still holds.
+func (e *engine) threadRead(b *strings.Builder, what string, roots []int64) {
+	fmt.Fprintf(b, "Read %s with: hotseat chat read %s", what, e.name)
+	for _, root := range roots {
+		fmt.Fprintf(b, " --thread %d", root)
+	}
+	b.WriteString(" --limit 200\n")
 }
 
 // sendCommand writes the send command a prompt gives for what, with the re run judges it by, then each extra flag.
@@ -1030,17 +1129,19 @@ func (e *engine) turnSend(b *strings.Builder, name string) {
 	e.openSend(b, "the turn", name, kindTurn, " --attr "+attrMode+"=<"+modeParallel+" or "+modeSerial+">, then --to and the body.")
 }
 
-func (e *engine) discussionPrompt(name string, d *discussion, restarted bool) string {
+// discussionRoots are the roots of the thread read about finding: the finding and each duplicate dropped into it.
+func discussionRoots(l ledger, finding int64) []int64 {
+	return append([]int64{finding}, l.duplicatesOf(finding)...)
+}
+
+func (e *engine) discussionPrompt(name string, d *discussion, l ledger) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are %s in chat %s.\n", name, e.name)
-	fmt.Fprintf(&b, "This is a discussion launch for finding %d.\n", d.finding)
-	fmt.Fprintf(&b, "finding: %d\nproposal: %d\nproposer: %s\n", d.finding, d.proposal, d.proposer)
-	duplicatesNote(&b, d.duplicates)
-	startNote(&b, d)
-	e.readCommands(&b, name, slices.Min(append([]int64{d.finding}, d.duplicates...))-1)
-	if restarted {
-		b.WriteString("This discussion restarted. Stances sent before the restart do not count.\n")
-	}
+	fmt.Fprintf(&b, "This is a discussion launch for %s.\n", l.mention(d.finding))
+	proposalNote(&b, d, l)
+	duplicatesNote(&b, l, d.finding)
+	e.threadRead(&b, "the discussion", discussionRoots(l, d.finding))
+	restartNote(&b, d)
 	if d.dead[d.proposer] {
 		fmt.Fprintf(&b, "The proposer %s is timed-out. propose or dismiss is how you change the proposal.\n", d.proposer)
 	}
@@ -1056,21 +1157,45 @@ func (e *engine) discussionPrompt(name string, d *discussion, restarted bool) st
 	return b.String()
 }
 
-// duplicatesNote names the findings the seat dropped as the same issue. They are read for what they add and get no discussion of their own.
-func duplicatesNote(b *strings.Builder, dups []int64) {
+// proposalNote names the discussion's current proposal as run tracks it, so no member rebuilds it from the thread.
+func proposalNote(b *strings.Builder, d *discussion, l ledger) {
+	if d.proposal == d.finding {
+		fmt.Fprintf(b, "The current proposal is the finding itself, from %s (seq %d).\n", d.proposer, d.proposal)
+		return
+	}
+	fmt.Fprintf(b, "The current proposal is %s.\n", l.mention(d.proposal))
+}
+
+// duplicatesNote names the findings the seat dropped as finding's issue. They are read for what they add and get no discussion of their own.
+func duplicatesNote(b *strings.Builder, l ledger, finding int64) {
+	dups := l.duplicatesOf(finding)
 	if len(dups) == 0 {
 		return
 	}
-	fmt.Fprintf(b, "duplicates: %s\n", seqList(dups))
-	b.WriteString("The acting seat dropped each duplicate as the same issue as this finding. Read them. A proposal covers every location they name.\n")
+	b.WriteString("The acting seat dropped these findings as the same issue. A proposal covers every location they name:\n")
+	for _, seq := range dups {
+		fmt.Fprintf(b, "- %s\n", l.mention(seq))
+	}
 }
 
-func (e *engine) aggregatePrompt(name string, turn client.Message, findings []int64) string {
+// restartNote names run's restarted message when one discounts the thread's earlier stances.
+func restartNote(b *strings.Builder, d *discussion) {
+	if d.restarted == 0 {
+		return
+	}
+	fmt.Fprintf(b, "This discussion restarted when the run was continued. Only stances after run's restarted message (seq %d) count.\n", d.restarted)
+}
+
+func (e *engine) aggregatePrompt(name string, turn client.Message, findings []client.Message) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are %s in chat %s.\n", name, e.name)
-	fmt.Fprintf(&b, "This is an aggregate launch for the set opened by turn %d. You are the acting seat. Discussion has not started.\n", turn.Seq)
-	fmt.Fprintf(&b, "turn: %d\nfindings: %s\n", turn.Seq, seqList(findings))
-	e.readCommands(&b, name, turn.Seq)
+	fmt.Fprintf(&b, "This is an aggregate launch for the set opened by %s. You are the acting seat. Discussion has not started.\n", mention(turn))
+	items := make([]string, len(findings))
+	for i, f := range findings {
+		items[i] = mention(f)
+	}
+	listNote(&b, "The set's findings", items)
+	e.threadRead(&b, "the set", []int64{turn.Seq})
 	b.WriteString("Read every finding. Two findings are duplicates when they describe the same issue, even when one names more locations than the other.\n")
 	fmt.Fprintf(&b, "Send exactly one aggregate addressed to every roster name: %s.\n", strings.Join(rosterNames(e.roster), " "))
 	b.WriteString("Give one group attribute per issue: the seq of the finding to keep, then the seq of each duplicate it drops, separated by spaces. Keep the most complete finding.\n")
@@ -1082,25 +1207,21 @@ func (e *engine) aggregatePrompt(name string, turn client.Message, findings []in
 	return b.String()
 }
 
-// startNote names where the discussion's stances begin. The read starts at the finding, so earlier discussions show too.
-func startNote(b *strings.Builder, d *discussion) {
-	fmt.Fprintf(b, "start: %d\n", d.start)
-	b.WriteString("Stances with a seq above start belong to this discussion. Earlier stances are history.\n")
-}
-
-func (e *engine) stallPrompt(name string, d *discussion, asks []int64) string {
+func (e *engine) stallPrompt(name string, d *discussion, l ledger) string {
+	asks := l.asksOf(d.finding)
 	agreed, not := d.split()
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are %s in chat %s.\n", name, e.name)
-	fmt.Fprintf(&b, "This is a stall launch for finding %d. The speaker order found nobody and the finding has not settled. You are the acting seat and you decide.\n", d.finding)
-	fmt.Fprintf(&b, "finding: %d\nproposal: %d\nproposer: %s\n", d.finding, d.proposal, d.proposer)
+	fmt.Fprintf(&b, "This is a stall launch for %s. The speaker order found nobody and the finding has not settled. You are the acting seat and you decide.\n", l.mention(d.finding))
+	proposalNote(&b, d, l)
 	fmt.Fprintf(&b, "agreed: %s\nnot agreed: %s\nobjecting: %s\nout of budget: %s\ntimed-out: %s\n",
 		nameList(agreed), nameList(not), nameList(d.objectors()), nameList(d.outOfBudget()), nameList(e.timedOut()))
-	for _, seq := range asks {
-		fmt.Fprintf(&b, "ask: %d\n", seq)
+	duplicatesNote(&b, l, d.finding)
+	if len(asks) > 0 {
+		listNote(&b, "Asks sent during this discussion", mentions(l, asks))
 	}
-	startNote(&b, d)
-	e.readCommands(&b, name, d.finding-1)
+	e.threadRead(&b, "the discussion", append(discussionRoots(l, d.finding), asks...))
+	restartNote(&b, d)
 	b.WriteString("Send exactly one of these, not both:\n")
 	b.WriteString("- extend with to naming each member whose budget is refreshed. The discussion continues from the same proposal and agreements.\n")
 	fmt.Fprintf(&b, "- deadlock addressed to every roster name and owner: %s owner. The run stops.\n", strings.Join(d.roster, " "))
@@ -1108,13 +1229,34 @@ func (e *engine) stallPrompt(name string, d *discussion, asks []int64) string {
 	return b.String()
 }
 
-func (e *engine) fixPrompt(name string, finding, proposal int64) string {
+func mentions(l ledger, seqs []int64) []string {
+	out := make([]string, len(seqs))
+	for i, seq := range seqs {
+		out[i] = l.mention(seq)
+	}
+	return out
+}
+
+func titles(l ledger, seqs []int64) []string {
+	out := make([]string, len(seqs))
+	for i, seq := range seqs {
+		out[i] = l.titled(seq)
+	}
+	return out
+}
+
+func (e *engine) fixPrompt(name string, l ledger, finding, proposal int64) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are %s in chat %s.\n", name, e.name)
-	fmt.Fprintf(&b, "This is a fix launch for finding %d. The roster agreed proposal %d.\n", finding, proposal)
-	fmt.Fprintf(&b, "finding: %d\nproposal: %d\n", finding, proposal)
-	e.readCommands(&b, name, finding-1)
-	fmt.Fprintf(&b, "Apply the agreed proposal at seq %d. You decide how to apply it. The decision to fix is made.\n", proposal)
+	fmt.Fprintf(&b, "This is a fix launch for %s.\n", l.mention(finding))
+	if proposal == finding {
+		fmt.Fprintf(&b, "The roster agreed the finding itself, from %s (seq %d).", l.sender(finding), finding)
+	} else {
+		fmt.Fprintf(&b, "The roster agreed %s.", l.mention(proposal))
+	}
+	b.WriteString(" run's settled message in the thread has the same proposal as its re.\n")
+	e.threadRead(&b, "the discussion", discussionRoots(l, finding))
+	b.WriteString("Apply the agreed proposal. You decide how to apply it. The decision to fix is made.\n")
 	fmt.Fprintf(&b, "Then send fixed addressed to every roster name: %s. The body says what changed. Do not pass.\n", strings.Join(rosterNames(e.roster), " "))
 	e.sendCommand(&b, "the fixed", name, kindFixed, finding)
 	return b.String()
@@ -1123,6 +1265,7 @@ func (e *engine) fixPrompt(name string, finding, proposal int64) string {
 // reportPrompt carries the deadlock and the state of every finding. d is nil when a continuation reports again.
 func (e *engine) reportPrompt(name string, d *discussion, l ledger) string {
 	finding, _ := l.halted()
+	asks := l.asksOf(finding)
 	var settled, fixed, undiscussed []int64
 	for _, f := range l.findings() {
 		s, ok := l.settledOf(f.Seq)
@@ -1138,30 +1281,26 @@ func (e *engine) reportPrompt(name string, d *discussion, l ledger) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are %s in chat %s.\n", name, e.name)
-	fmt.Fprintf(&b, "This is a report launch. A deadlock on finding %d stopped the run.\n", finding)
-	fmt.Fprintf(&b, "finding: %d\n", finding)
+	fmt.Fprintf(&b, "This is a report launch. A deadlock on %s stopped the run.\n", l.mention(finding))
 	if d != nil {
 		_, not := d.split()
-		fmt.Fprintf(&b, "proposal: %d\nproposer: %s\ndisagree: %s\n", d.proposal, d.proposer, nameList(not))
+		proposalNote(&b, d, l)
+		fmt.Fprintf(&b, "disagree: %s\n", nameList(not))
 	} else {
-		b.WriteString("The discussion state before the restart is in the transcript.\n")
+		b.WriteString("The discussion before the run was continued is in the thread.\n")
 	}
-	fmt.Fprintf(&b, "settled: %s\nfixed: %s\nundiscussed: %s\ndropped: %s\ntimed-out: %s\n",
-		listOrNone(settled), listOrNone(fixed), listOrNone(undiscussed), listOrNone(l.droppedAll()), nameList(e.timedOut()))
-	for _, seq := range l.asksOf(finding) {
-		fmt.Fprintf(&b, "ask: %d\n", seq)
+	listNote(&b, "Settled findings", titles(l, settled))
+	listNote(&b, "Fixed findings", titles(l, fixed))
+	listNote(&b, "Undiscussed findings", titles(l, undiscussed))
+	listNote(&b, "Dropped duplicates", titles(l, l.droppedAll()))
+	fmt.Fprintf(&b, "timed-out: %s\n", nameList(e.timedOut()))
+	if len(asks) > 0 {
+		listNote(&b, "Asks sent during the deadlocked discussion", mentions(l, asks))
 	}
-	e.readCommands(&b, name, finding-1)
-	b.WriteString("Send done addressed to owner. The body starts with outcome: hold and then a report that lists the deadlocked finding, who disagrees, the settled and fixed findings, each undiscussed finding, each dropped duplicate, the timed-out members, and each ask.\n")
+	e.threadRead(&b, "the deadlocked discussion", append([]int64{finding}, asks...))
+	b.WriteString("Send done addressed to owner. The body starts with outcome: hold and then a report that lists the deadlocked finding, who disagrees, the settled and fixed findings, each undiscussed finding, each dropped duplicate, the timed-out members, and each ask. Name each message by its title with its seq in brackets.\n")
 	e.openSend(&b, "the done", name, kindDone, " --to owner, then the body.")
 	return b.String()
-}
-
-func listOrNone(seqs []int64) string {
-	if len(seqs) == 0 {
-		return "none"
-	}
-	return seqList(seqs)
 }
 
 func (e *engine) timedOut() []string {
